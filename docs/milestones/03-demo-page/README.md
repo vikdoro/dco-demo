@@ -124,7 +124,7 @@ Done when:
 Depends on: 8 (or 7 if the links are cut).
 
 ## 10. Reachability check
-Status: todo
+Status: done
 
 A test and a short by-hand check confirm every combination is reachable in two clicks and every state loads a real banner.
 

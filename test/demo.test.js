@@ -3613,3 +3613,298 @@ test('Demo.start: without getComputedStyle or addEventListener the page still st
   const wrap = page.doc.getElementById('banner-fit');
   assert.equal(wrap.style.getPropertyValue('--banner-scale'), '1');
 });
+
+// --- reachability (milestone 3, feature 10) ----------------------------------------------------
+// A characterisation check over every state the page can produce: { location } x { broken } x
+// { image mode } x { built size } = 3 x 2 x 2 x 3 = 36. The click counts come from the real
+// controller (a breadth-first search over its rendered buttons), not from a hand-written model.
+
+const CLICK_GROUPS = ['location-switch', 'row-switch', 'image-switch', 'size-switch'];
+
+// Builds the real repo into a temp folder, runs fn(outDir, sizes) with the sizes of its manifest.js.
+async function withRealBuild(fn) {
+  const os = require('node:os');
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dco-demo-reach-'));
+  try {
+    require(path.join(ROOT, 'build', 'build.js')).build({ root: ROOT, outDir });
+    const manifest = vm.createContext({});
+    vm.runInContext(read(path.join(outDir, 'manifest.js')), manifest);
+    const sizes = load().Demo.sizeNames(manifest.DemoManifest);
+    return await fn(outDir, sizes);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+}
+
+// Every clickable control the controller renders, as [id, label]; the replay button too.
+function clickTargets(page) {
+  const out = [];
+  for (const id of CLICK_GROUPS) {
+    for (const el of buttons(page, id)) {
+      out.push([id, el.textContent.trim()]);
+    }
+  }
+  out.push(['replay-button', null]);
+  return out;
+}
+
+function clickTarget(page, [id, label]) {
+  if (label === null) {
+    page.doc.getElementById(id).click();
+  } else {
+    button(page, id, label).click();
+  }
+}
+
+// The landing page with the clicks of path applied, in order.
+function pageAfter(path, sizes) {
+  const page = start('', { sizes });
+  for (const step of path) {
+    clickTarget(page, step);
+  }
+  return page;
+}
+
+function stateKey(s) {
+  return JSON.stringify([s.location, s.size, s.broken, s.image]);
+}
+
+// Breadth-first search from the landing state over real clicks on a real controller.
+// Returns Map(stateKey -> { state, path }) with path a shortest list of [id, label] clicks.
+function reachableStates(sizes) {
+  const landing = pageAfter([], sizes);
+  const first = plain(landing.controller.getState());
+  const found = new Map([[stateKey(first), { state: first, path: [] }]]);
+  let frontier = [[]];
+  while (frontier.length > 0) {
+    const next = [];
+    for (const path of frontier) {
+      for (const target of clickTargets(pageAfter(path, sizes))) {
+        const page = pageAfter(path, sizes);
+        clickTarget(page, target);
+        const s = plain(page.controller.getState());
+        if (!found.has(stateKey(s))) {
+          found.set(stateKey(s), { state: s, path: path.concat([target]) });
+          next.push(path.concat([target]));
+        }
+      }
+    }
+    frontier = next;
+  }
+  return found;
+}
+
+function nonDefaults(s, Demo) {
+  return (s.location !== Demo.DEFAULT_LOCATION) + (s.size !== Demo.DEFAULT_SIZE) + (s.broken === true) +
+    (s.image !== Demo.IMAGE_MODES[0].key);
+}
+
+test('reachability: real clicks from the landing page reach all 36 states, counted by the real controller', async () => {
+  await withRealBuild(async (outDir, sizes) => {
+    const { Demo } = load();
+    assert.deepEqual(plain(sizes), ['300x250', '300x600', '728x90'], 'the built sizes');
+    const found = reachableStates(sizes);
+    const expected = allStates(Demo, sizes);
+    assert.equal(expected.length, 36);
+    assert.equal(found.size, 36, 'no state outside the 36, and none missing');
+    for (const s of expected) {
+      assert.ok(found.has(stateKey(s)), `${JSON.stringify(s)} is reachable`);
+    }
+
+    // Each click sets one field (a city click also clears broken), so the shortest path is one click per
+    // field that differs from the landing state, with the city clicked before the broken toggle.
+    const histogram = {};
+    for (const { state: s, path } of found.values()) {
+      assert.equal(path.length, nonDefaults(s, Demo), `${JSON.stringify(s)}: ${JSON.stringify(path)}`);
+      histogram[path.length] = (histogram[path.length] || 0) + 1;
+    }
+    assert.deepEqual(histogram, { 0: 1, 1: 6, 2: 13, 3: 12, 4: 4 }, 'states per shortest click count');
+
+    // The milestone's "every combination in two clicks": every location x size (normal row, normal image).
+    let combinations = 0;
+    for (const { state: s, path } of found.values()) {
+      if (!s.broken && s.image === 'none') {
+        assert.ok(path.length <= 2, `${Demo.describeState(s, sizes)}: ${path.length} clicks`);
+        combinations += 1;
+      }
+      // The two extra options, each on its own, in every size: also at most two clicks.
+      if (s.location === 'london' && (s.broken !== (s.image !== 'none'))) {
+        assert.ok(path.length <= 2, `${Demo.describeState(s, sizes)}: ${path.length} clicks`);
+      }
+    }
+    assert.equal(combinations, 9);
+  });
+});
+
+test('reachability: after the shortest clicks to each state, the iframe, address and buttons all match it', async () => {
+  await withRealBuild(async (outDir, sizes) => {
+    for (const { state: s, path } of reachableStates(sizes).values()) {
+      const page = pageAfter(path, sizes);
+      const { Demo } = page;
+      const label = Demo.describeState(s, sizes);
+      const dims = Demo.sizeDimensions(s.size);
+      assertFrame(page, Demo.bannerUrl(s, sizes), dims.width, dims.height);
+      assert.equal(page.loads.length, path.length, `${label}: one banner load per click`);
+      assert.equal(page.location.search, Demo.stateToSearch(s, sizes), `${label}: the address`);
+      assert.deepEqual(plain(Demo.parseState(page.location.search, sizes)), s, `${label}: the address parses back`);
+      const shared = start(page.location.search, { sizes });
+      assert.deepEqual(plain(shared.controller.getState()), s, `${label}: the shared link opens the same state`);
+      assert.equal(frameOf(shared).getAttribute('src'), Demo.bannerUrl(s, sizes));
+      const pressed = (id) => Object.keys(pressedMap(page, id)).filter((k) => pressedMap(page, id)[k] === 'true');
+      const city = Demo.LOCATIONS.find((l) => l.key === s.location).label;
+      assert.deepEqual(pressed('location-switch'), s.broken ? [] : [city], `${label}: city pressed`);
+      assert.deepEqual(pressed('row-switch'), s.broken ? [Demo.BROKEN_LABEL] : [], `${label}: broken pressed`);
+      assert.deepEqual(pressed('image-switch'), [Demo.IMAGE_MODES.find((m) => m.key === s.image).label]);
+      assert.deepEqual(pressed('size-switch'), [s.size]);
+      assert.match(status(page), new RegExp(`^Showing ${label.replace(/[()]/g, '\\$&')}$`));
+    }
+  });
+});
+
+test('reachability: every state\'s banner URL is a built size folder, a row the banner knows and a known image mode', async () => {
+  const banner = vm.createContext({});
+  vm.runInContext(read(path.join(ROOT, 'src', 'shared', 'row.js')), banner);
+  const { Banner } = banner;
+  const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  await withRealBuild(async (outDir, sizes) => {
+    const { Demo } = load();
+    const base = 'https://example.test/any/base/';
+    const rows = Object.keys(Banner.ROW_KEYS).map((key) => ({ key })); // stand-in rows, one per sheet index
+    for (const key of Object.keys(Banner.ROW_KEYS)) {
+      rows[Banner.ROW_KEYS[key]] = { key };
+    }
+    for (const s of allStates(Demo, sizes)) {
+      const url = Demo.bannerUrl(s, sizes);
+      const label = `${Demo.describeState(s, sizes)}: ${url}`;
+      assert.ok(wellEncoded(url), `${label} is well encoded`);
+      assert.ok(wellEncoded(Demo.stateToSearch(s, sizes)), `${label}: the page address is well encoded`);
+      assert.doesNotMatch(url, /^[a-z][a-z0-9+.-]*:|^\/|^\.|#/i, `${label} is relative`);
+      const u = new URL(url, base);
+      assert.ok(u.href.startsWith(base), `${label} stays under the page's base path`);
+      const folder = decodeURIComponent(u.pathname.slice(new URL(base).pathname.length));
+      assert.equal(folder, `${s.size}/`);
+      assert.ok(fs.statSync(path.join(outDir, s.size, 'index.html')).isFile(), `${label}: built ${s.size}/index.html`);
+      assert.ok(fs.statSync(path.join(ROOT, 'src', 'sizes', s.size)).isDirectory(), `${label}: src/sizes/${s.size}`);
+      assert.deepEqual([...u.searchParams.keys()], s.image === 'none' ? ['row'] : ['row', 'image']);
+      const row = u.searchParams.get('row');
+      assert.ok(hasOwn(Banner.ROW_KEYS, row), `${label}: ${row} is in Banner.ROW_KEYS`);
+      assert.equal(row, s.broken ? Demo.BROKEN_ROW : Demo.LOCATIONS.find((l) => l.key === s.location).row);
+      assert.equal(Banner.selectRow(u.search, rows).key, row, `${label}: the banner picks that row, not its fallback`);
+      const image = u.searchParams.get('image');
+      if (s.image === 'none') {
+        assert.equal(image, null);
+        assert.equal(Banner.withSimulatedImage(u.search, [{}])[0].Destination_Image, undefined);
+      } else {
+        assert.ok(hasOwn(Banner.SIMULATED_IMAGES, image), `${label}: ${image} is in Banner.SIMULATED_IMAGES`);
+        assert.equal(Banner.withSimulatedImage(u.search, [{}])[0].Destination_Image.Url, Banner.SIMULATED_IMAGES[image]);
+      }
+    }
+  });
+});
+
+// GET over plain HTTP: { status, type, body } (body as text).
+function httpGet(port, rawPath) {
+  const http = require('node:http');
+  return new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: rawPath }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, type: res.headers['content-type'] || '', body: Buffer.concat(chunks).toString('utf8') }));
+    }).on('error', reject);
+  });
+}
+
+async function listening(server, fn) {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    return await fn(server.address().port);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+// A bare static host for a built dist/ under a base path, like the Cloudflare static assets: a folder
+// URL serves its index.html, a missing file is a 404. Query strings are ignored.
+function staticDistServer(outDir, prefix) {
+  const http = require('node:http');
+  return http.createServer((req, res) => {
+    const pathname = req.url.split(/[?#]/)[0];
+    let file = null;
+    if (pathname.startsWith(prefix)) {
+      let rel = null;
+      try {
+        rel = decodeURIComponent(pathname.slice(prefix.length));
+      } catch (e) {
+        rel = null;
+      }
+      if (rel !== null && !rel.includes('\0')) {
+        const candidate = path.resolve(outDir, rel === '' || rel.endsWith('/') ? rel + 'index.html' : rel);
+        if (candidate.startsWith(outDir + path.sep) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          file = candidate;
+        }
+      }
+    }
+    if (file === null) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+      return;
+    }
+    const type = file.endsWith('.html') ? 'text/html; charset=utf-8' : file.endsWith('.js') ? 'text/javascript' : 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': type });
+    res.end(fs.readFileSync(file));
+  });
+}
+
+// The page's relative src/href values (no scheme, no //, no #).
+function relativeAssets(html) {
+  const out = [];
+  for (const m of html.matchAll(/\s(?:src|href)="([^"]+)"/g)) {
+    if (!/^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(m[1])) {
+      out.push(m[1]);
+    }
+  }
+  return out;
+}
+
+test('reachability: every state\'s page address and banner, with its files, load over HTTP from the dev server and the built site', async () => {
+  const { createServer } = require(path.join(ROOT, 'build', 'serve.js'));
+  const banner = vm.createContext({});
+  vm.runInContext(read(path.join(ROOT, 'src', 'shared', 'row.js')), banner);
+  await withRealBuild(async (outDir, sizes) => {
+    const { Demo } = load();
+    const hosts = [
+      { name: 'dev server', server: createServer({ root: ROOT }), base: '/' },
+      { name: 'built site under /site/', server: staticDistServer(path.resolve(outDir), '/site/'), base: '/site/' },
+    ];
+    for (const host of hosts) {
+      await listening(host.server, async (port) => {
+        const origin = `http://127.0.0.1:${port}`;
+        const checkedSizes = new Set();
+        for (const s of allStates(Demo, sizes)) {
+          const label = `${host.name}, ${Demo.describeState(s, sizes)}`;
+          const pageUrl = new URL(host.base + Demo.stateToSearch(s, sizes), origin);
+          const page = await httpGet(port, pageUrl.pathname + pageUrl.search);
+          assert.equal(page.status, 200, `${label}: the page ${pageUrl.pathname}${pageUrl.search}`);
+          assert.match(page.body, /<script src="demo\.js"><\/script>/, `${label}: it is the demo page`);
+          const bannerUrl = new URL(Demo.bannerUrl(s, sizes), pageUrl);
+          const res = await httpGet(port, bannerUrl.pathname + bannerUrl.search);
+          assert.equal(res.status, 200, `${label}: ${bannerUrl.pathname}${bannerUrl.search}`);
+          assert.match(res.type, /^text\/html/);
+          assert.match(res.body, new RegExp(`<title>Vela Air ${s.size}</title>`), `${label}: the ${s.size} banner`);
+          if (!checkedSizes.has(s.size)) {
+            checkedSizes.add(s.size);
+            for (const asset of relativeAssets(res.body)) {
+              const a = new URL(asset, bannerUrl);
+              assert.equal((await httpGet(port, a.pathname)).status, 200, `${label}: ${a.pathname}`);
+            }
+            for (const simulated of Object.values(banner.Banner.SIMULATED_IMAGES)) {
+              const a = new URL(simulated, bannerUrl);
+              assert.equal((await httpGet(port, a.pathname)).status, 404, `${label}: the simulated ${a.pathname} must not exist`);
+            }
+          }
+        }
+        assert.equal(checkedSizes.size, sizes.length);
+      });
+    }
+  });
+});
