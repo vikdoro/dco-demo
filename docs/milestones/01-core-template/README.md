@@ -17,7 +17,7 @@ Done when:
 Depends on: none.
 
 ## 2. Offer reader
-Status: todo
+Status: done
 
 A pure function that takes `dynamicContent` and returns a flat offer object (plain strings for URL fields, `Badge` absent when empty) for the DOM code to use.
 
