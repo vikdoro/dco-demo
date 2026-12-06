@@ -332,3 +332,121 @@ for (const size of ['728x90', '300x600']) {
     });
   });
 }
+
+// --- the dev-only check files (feature 8): /dev/<name> serves <root>/dev/<name>, flat, dev server only ---
+
+function devFixtureRoot() {
+  const root = fixtureRoot();
+  const write = (rel, body) => {
+    const file = path.join(root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+  };
+  write('dev/check.html', 'check page');
+  write('dev/overflow-check.js', 'check script');
+  write('dev/.hidden.js', 'hidden');
+  write('dev/sub/x.js', 'nested');
+  fs.mkdirSync(path.join(root, 'dev', 'empty.js'), { recursive: true });
+  return root;
+}
+
+test('serve.js exports resolveDevFile', () => {
+  assert.equal(typeof load().resolveDevFile, 'function');
+});
+
+test('resolveDevFile: /dev/<name> is the file directly in <root>/dev/', () => {
+  const root = devFixtureRoot();
+  const { resolveDevFile } = load();
+  assert.equal(rel(root, resolveDevFile(root, '/dev/check.html')), 'dev/check.html');
+  assert.equal(rel(root, resolveDevFile(root, '/dev/overflow-check.js')), 'dev/overflow-check.js');
+  assert.ok(path.isAbsolute(resolveDevFile(root, '/dev/check.html')));
+});
+
+test('resolveDevFile: anything else, nested, hidden, missing or escaping, gives null', () => {
+  const root = devFixtureRoot();
+  const { resolveDevFile } = load();
+  for (const p of [
+    '/', '/dev', '/dev/', '/devx/check.html', '/a/check.html', '/check.html',
+    '/dev/missing.js', '/dev/sub/x.js', '/dev/sub/', '/dev/sub', '/dev/empty.js', '/dev/.hidden.js',
+    '/dev/..', '/dev/.', '/dev/../package.json', '/dev/../secret.txt', '/dev/..%2Fpackage.json',
+    '/dev/%2e%2e/package.json', '/dev/%2e%2e%2fsecret.txt', '/dev/sub%2Fx.js', '/dev/..%5Csecret.txt',
+    '/dev/check.html%00', '/dev/check.html%00.js', '/dev/%E0%A4%A', '/dev/check.html/',
+  ]) {
+    assert.equal(resolveDevFile(root, p), null, `${p} -> null`);
+  }
+});
+
+test('resolveDevFile: a root with no dev/ folder gives null', () => {
+  const root = fixtureRoot();
+  assert.equal(load().resolveDevFile(root, '/dev/check.html'), null);
+});
+
+test('resolveFile: the banner routes never reach dev/', () => {
+  const root = devFixtureRoot();
+  const { resolveFile } = load();
+  for (const p of ['/dev/check.html', '/a/check.html', '/a/../dev/check.html', '/a/..%2Fdev%2Fcheck.html', '/a/overflow-check.js']) {
+    assert.equal(resolveFile(root, p), null, `${p} -> null`);
+  }
+});
+
+test('server: serves the dev check page and script from dev/', async () => {
+  await withServer(ROOT, async (port) => {
+    for (const [url, file, type] of [
+      ['/dev/check.html', 'dev/check.html', /^text\/html; charset=utf-8$/],
+      ['/dev/check.html?x=1', 'dev/check.html', /^text\/html; charset=utf-8$/],
+      ['/dev/overflow-check.js', 'dev/overflow-check.js', /^text\/javascript; charset=utf-8$/],
+    ]) {
+      const res = await request(port, 'GET', url);
+      assert.equal(res.status, 200, `${url} -> 200`);
+      assert.match(res.headers['content-type'], type, `${url} content type`);
+      assert.equal(res.headers['cache-control'], 'no-store');
+      assert.deepEqual(res.body, fs.readFileSync(path.join(ROOT, file)), `${url} serves ${file}`);
+    }
+    const head = await request(port, 'HEAD', '/dev/overflow-check.js');
+    assert.equal(head.status, 200);
+    assert.equal(head.body.length, 0);
+    assert.equal((await request(port, 'POST', '/dev/check.html')).status, 405);
+  });
+});
+
+test('server: 404 for /dev, /dev/, missing dev files, traversal out of dev/ and dev files under a size', async () => {
+  await withServer(ROOT, async (port) => {
+    for (const url of [
+      '/dev',
+      '/dev/',
+      '/dev/missing.js',
+      '/dev/../package.json',
+      '/dev/..%2Fpackage.json',
+      '/dev/%2e%2e/build/serve.js',
+      '/dev/../src/shared/feed.js',
+      '/dev/..%2Fsrc%2Fshared%2Ffeed.js',
+      '/300x250/overflow-check.js',
+      '/300x250/check.html',
+      '/300x250/../dev/check.html',
+      '/300x250/dev/check.html',
+    ]) {
+      assert.equal((await request(port, 'GET', url)).status, 404, `${url} -> 404`);
+    }
+  });
+});
+
+test('server: /dev/ is the dev route even if a size folder is called dev', async () => {
+  const root = devFixtureRoot();
+  fs.mkdirSync(path.join(root, 'src', 'sizes', 'dev'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'src', 'sizes', 'dev', 'index.html'), 'dev size');
+  await withServer(root, async (port) => {
+    const page = await request(port, 'GET', '/dev/check.html');
+    assert.equal(page.status, 200);
+    assert.equal(page.body.toString(), 'check page');
+    for (const url of ['/dev', '/dev/', '/dev/index.html']) {
+      assert.equal((await request(port, 'GET', url)).status, 404, `${url} -> 404, no size redirect`);
+    }
+  });
+});
+
+test('server: / links to the combination check page', async () => {
+  await withServer(ROOT, async (port) => {
+    const body = (await request(port, 'GET', '/')).body.toString();
+    assert.match(body, /<a href="\/dev\/check\.html">Combination check<\/a>/);
+  });
+});

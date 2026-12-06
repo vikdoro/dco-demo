@@ -2,6 +2,8 @@
 
 // Dev server: serves src/sizes/<size>/ overlaid on src/shared/, the same
 // overlay rule the build uses when copying (size file wins over shared).
+// It also serves the dev-only check files from <root>/dev/ at /dev/<name>; the build
+// never copies that folder.
 
 const http = require('node:http');
 const fs = require('node:fs');
@@ -80,6 +82,25 @@ function resolveFile(root, pathname) {
   return null;
 }
 
+// Absolute path of the file to serve for /dev/<name>, or null. Flat: no subfolders,
+// no dotfiles, no way out of <root>/dev/.
+function resolveDevFile(root, pathname) {
+  if (!pathname.startsWith('/dev/')) {
+    return null;
+  }
+  let name;
+  try {
+    name = decodeURIComponent(pathname.slice('/dev/'.length));
+  } catch (err) {
+    return null;
+  }
+  if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(name)) {
+    return null;
+  }
+  const file = path.join(root, 'dev', name);
+  return isFile(file) ? file : null;
+}
+
 function send(req, res, status, headers, body) {
   res.writeHead(status, Object.assign({ 'Cache-Control': 'no-store' }, headers));
   res.end(req.method === 'HEAD' ? undefined : body);
@@ -94,7 +115,8 @@ function listing(root) {
     sizes = [];
   }
   const items = sizes.map((size) => '<li><a href="/' + size + '/">' + size + '</a></li>').join('');
-  return '<!DOCTYPE html><meta charset="utf-8"><title>Banner sizes</title><ul>' + items + '</ul>';
+  return '<!DOCTYPE html><meta charset="utf-8"><title>Banner sizes</title><ul>' + items + '</ul>' +
+    '<p><a href="/dev/check.html">Combination check</a> (dev only)</p>';
 }
 
 const DELAYED_TYPES = ['.svg', '.png', '.jpg', '.jpeg', '.gif'];
@@ -117,7 +139,9 @@ function createServer(options) {
       return;
     }
 
-    const sizeOnly = /^\/([^/]+)$/.exec(pathname);
+    // /dev/ is the dev-file route and never a size; /dev is not redirected to it.
+    const isDev = pathname === '/dev' || pathname.startsWith('/dev/');
+    const sizeOnly = isDev ? null : /^\/([^/]+)$/.exec(pathname);
     if (sizeOnly) {
       let size = null;
       try {
@@ -131,7 +155,7 @@ function createServer(options) {
       }
     }
 
-    const file = resolveFile(root, pathname);
+    const file = isDev ? resolveDevFile(root, pathname) : resolveFile(root, pathname);
     if (file === null) {
       send(req, res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Not Found');
       return;
@@ -153,7 +177,7 @@ function createServer(options) {
   });
 }
 
-module.exports = { createServer, resolveFile };
+module.exports = { createServer, resolveFile, resolveDevFile };
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 8080;

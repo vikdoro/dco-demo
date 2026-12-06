@@ -94,7 +94,7 @@ Done when:
 Depends on: 6.
 
 ## 8. Combination check
-Status: todo
+Status: done
 
 A small dev-only overflow check, run by hand in the browser console, reports any text or element that overflows its box or the banner; used to go through every size and market and the broken row.
 

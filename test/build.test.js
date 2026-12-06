@@ -416,3 +416,32 @@ test('CLI: node build/build.js <outDir> builds every size there and exits 0', ()
     assert.deepEqual(walk(path.join(outDir, SIZE)), [...load().sizeFiles(ROOT, SIZE).keys()]);
   }
 });
+
+// --- the dev-only check (feature 8) never reaches dist/ ---
+
+test('build: files in a top-level dev/ folder are never copied', () => {
+  const root = fixtureRoot();
+  write(root, 'dev/check.html', 'check page');
+  write(root, 'dev/overflow-check.js', 'check script');
+  const outDir = tmpDir('dco-build-out-');
+  load().build({ root, outDir, sizes: ['a', 'b'] });
+  assert.deepEqual(walk(outDir).map((f) => f.split('/')[0]).filter((d, i, all) => all.indexOf(d) === i), ['a', 'b']);
+  assert.deepEqual(walk(path.join(outDir, 'a')), A_FILES);
+  assert.deepEqual(walk(path.join(outDir, 'b')), B_FILES);
+  assert.deepEqual(walk(outDir).filter((f) => /check/.test(f)), []);
+});
+
+test('build: the real dist/ holds no dev file and no reference to the check', () => {
+  const outDir = tmpDir('dco-build-real-');
+  load().build({ root: ROOT, outDir });
+  const devNames = fs.readdirSync(path.join(ROOT, 'dev'));
+  assert.ok(devNames.includes('overflow-check.js') && devNames.includes('check.html'), 'dev/ holds the check files');
+  const files = walk(outDir);
+  assert.ok(files.length > 0);
+  for (const file of files) {
+    assert.ok(!devNames.includes(path.posix.basename(file)), `${file} is not a dev file`);
+    assert.ok(!file.split('/').includes('dev'), `${file} is not under a dev folder`);
+    const body = fs.readFileSync(path.join(outDir, file), 'utf8');
+    assert.doesNotMatch(body, /DevCheck|overflow-check|\/dev\//, `${file} does not mention the dev check`);
+  }
+});

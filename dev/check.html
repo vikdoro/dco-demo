@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Combination check</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; }
+  iframe { border: 1px solid #999; display: block; margin: 12px 0; }
+  table { border-collapse: collapse; }
+  th, td { border: 1px solid #ccc; padding: 4px 8px; text-align: left; vertical-align: top; }
+  pre { margin: 0; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Combination check</h1>
+<p id="status">Starting…</p>
+<iframe id="frame" title="banner" width="300" height="250"></iframe>
+<table id="results">
+  <thead>
+    <tr><th>Size</th><th>Row</th><th>Result</th><th>Overflow</th><th>fitProblems</th><th>offerProblems</th></tr>
+  </thead>
+  <tbody></tbody>
+</table>
+<script src="overflow-check.js"></script>
+<script>
+  DevCheck.runAll({
+    frame: document.getElementById('frame'),
+    status: document.getElementById('status'),
+    table: document.getElementById('results')
+  });
+</script>
+</body>
+</html>
