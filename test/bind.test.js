@@ -78,6 +78,17 @@ function el(attrs = {}, children = []) {
       text = value;
     },
   });
+  // Like the DOM: the hidden property reflects the boolean hidden attribute.
+  Object.defineProperty(node, 'hidden', {
+    get() {
+      return node.hasAttribute('hidden');
+    },
+    set(value) {
+      node.writes.push('hidden');
+      if (value) node.attrs.hidden = '';
+      else delete node.attrs.hidden;
+    },
+  });
   let html = '';
   Object.defineProperty(node, 'innerHTML', {
     get() {
@@ -273,4 +284,79 @@ test('bindOffer throws a TypeError for a bad offer, before any write', () => {
     assert.equal(t.root.style.backgroundColor, undefined);
     assert.deepEqual(t.headline.writes, []);
   }
+});
+
+// --- data-optional: an optional text element is hidden while its text is empty ---
+
+function optionalBadge(extra = {}) {
+  // As in the 300x250 markup: <span class="badge" data-text="badge" data-optional hidden>.
+  return el({ class: 'badge', 'data-text': 'badge', 'data-optional': '', hidden: '', ...extra });
+}
+
+test('data-optional: a filled value shows the element (hidden attribute removed)', () => {
+  const badge = optionalBadge();
+  const root = el({}, [badge]);
+  bindOffer(root, { ...EN_OFFER, badge: 'Last seats' });
+  assert.equal(badge.textContent, 'Last seats');
+  assert.equal(badge.getAttribute('hidden'), null, 'no hidden attribute');
+  assert.equal(badge.hidden, false);
+});
+
+test('data-optional: an absent, empty or non-string value hides the element and clears its text', () => {
+  for (const offer of [EN_OFFER, { ...EN_OFFER, badge: '' }, { ...EN_OFFER, badge: 7 }, { ...EN_OFFER, badge: null }]) {
+    const badge = optionalBadge();
+    const root = el({}, [badge]);
+    bindOffer(root, offer);
+    assert.equal(badge.textContent, '');
+    assert.equal(badge.hidden, true, `hidden for badge=${JSON.stringify(offer.badge)}`);
+    assert.equal(badge.getAttribute('hidden'), '', 'hidden attribute present');
+  }
+});
+
+test('data-optional: an element that starts visible is hidden when its value is empty', () => {
+  const badge = el({ 'data-text': 'badge', 'data-optional': '' });
+  const root = el({}, [badge]);
+  bindOffer(root, EN_OFFER);
+  assert.equal(badge.hidden, true);
+});
+
+test('data-optional: binding again toggles the element both ways', () => {
+  const badge = optionalBadge();
+  const root = el({}, [badge]);
+  bindOffer(root, { ...EN_OFFER, badge: 'Last seats' });
+  assert.equal(badge.hidden, false);
+  bindOffer(root, EN_OFFER);
+  assert.equal(badge.hidden, true);
+  assert.equal(badge.textContent, '');
+  bindOffer(root, { ...EN_OFFER, badge: 'Last seats' });
+  assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, 'Last seats');
+});
+
+test('without data-optional, hidden is never touched, even for an empty value', () => {
+  const plainHidden = el({ 'data-text': 'badge', hidden: '' });
+  const plainShown = el({ 'data-text': 'headline' });
+  const root = el({}, [plainHidden, plainShown]);
+  bindOffer(root, { ...EN_OFFER, badge: 'Last seats', headline: '' });
+  assert.equal(plainHidden.getAttribute('hidden'), '', 'stays hidden although filled');
+  assert.equal(plainShown.getAttribute('hidden'), null, 'stays shown although empty');
+  for (const node of [plainHidden, plainShown]) {
+    assert.ok(!node.writes.some((w) => /hidden/.test(w)), 'no hidden write');
+  }
+});
+
+test('data-optional without data-text is left alone', () => {
+  const img = el({ 'data-src': 'imageUrl', 'data-optional': '', hidden: '' });
+  const root = el({}, [img]);
+  bindOffer(root, EN_OFFER);
+  assert.equal(img.getAttribute('src'), 'images/rome.svg');
+  assert.equal(img.getAttribute('hidden'), '', 'still hidden');
+  assert.ok(!img.writes.some((w) => /hidden/.test(w)), 'no hidden write');
+});
+
+test('bind.js names no offer key and no class: the optional step is driven by data-optional only', () => {
+  const source = fs.readFileSync(BIND_FILE, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  assert.match(source, /data-optional/);
+  assert.doesNotMatch(source, /badge/i, 'no badge-specific code');
+  assert.doesNotMatch(source, /classList|className/, 'no class toggling');
 });

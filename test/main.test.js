@@ -74,6 +74,16 @@ function el(tag, attrs) {
       return arrayLike;
     },
   };
+  // Like the DOM: the hidden property reflects the boolean hidden attribute.
+  Object.defineProperty(node, 'hidden', {
+    get() {
+      return node.hasAttribute('hidden');
+    },
+    set(value) {
+      if (value) node.attrs.hidden = '';
+      else delete node.attrs.hidden;
+    },
+  });
   node.classList = {
     add(name) {
       node.log.push('classList.add:' + name);
@@ -91,10 +101,11 @@ function el(tag, attrs) {
   return node;
 }
 
+// Like the browser: a boolean attribute with no value (hidden, data-optional) is "".
 function parseAttrs(text) {
   const attrs = {};
-  for (const m of text.matchAll(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*"([^"]*)"/g)) {
-    attrs[m[1]] = m[2];
+  for (const m of text.matchAll(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*"([^"]*)")?/g)) {
+    attrs[m[1]] = m[2] === undefined ? '' : m[2];
   }
   return attrs;
 }
@@ -538,4 +549,64 @@ test('with an unknown ?row= value the EN row is bound', () => {
     assertBoundEn(b);
     assert.equal(b.images[0].src, 'images/rome.svg', search);
   }
+});
+
+// --- the optional badge: shown only for a row that has one ---
+
+function badgeOf(b) {
+  const badges = b.byKey('data-text', 'badge');
+  assert.equal(badges.length, 1, 'one element is bound to badge');
+  return badges[0];
+}
+
+test('the badge is hidden in the markup before startup', () => {
+  const b = loadBanner();
+  const badge = badgeOf(b);
+  assert.equal(badge.hidden, true);
+  assert.equal(badge.textContent, '');
+});
+
+test('EN (the badged row): the badge shows the feed Badge and is not hidden', () => {
+  const b = loadBanner();
+  startAll(b);
+  const badge = badgeOf(b);
+  assert.equal(feedRow().Badge, 'Last seats');
+  assert.equal(badge.textContent, 'Last seats');
+  assert.equal(badge.hidden, false);
+  assert.equal(badge.getAttribute('hidden'), null);
+});
+
+test('DE and HU (no Badge): the badge stays hidden and empty', () => {
+  for (const search of ['?row=de', '?row=hu']) {
+    const b = loadBanner({ initialized: true, pageLoaded: true, visible: true }, { search });
+    assert.equal(feedRow(search).Badge, '', `${search} row has no Badge`);
+    const badge = badgeOf(b);
+    assert.equal(badge.textContent, '', search);
+    assert.equal(badge.hidden, true, search);
+    fireImage(b, 'load');
+    assert.equal(badge.hidden, true, `${search}: still hidden after the reveal`);
+  }
+});
+
+test('the no-image fallback keeps the badge for the badged row', () => {
+  const b = loadBanner();
+  startAll(b);
+  fireImage(b, 'error');
+  assert.ok(b.root.classList.contains('no-image'));
+  const badge = badgeOf(b);
+  assert.equal(badge.textContent, 'Last seats');
+  assert.equal(badge.hidden, false);
+});
+
+test('the timeline animates the badge element in the offer frame', () => {
+  const b = loadBanner();
+  startAll(b);
+  fireImage(b, 'load');
+  const tl = b.timelines[0];
+  const badge = badgeOf(b);
+  const froms = tl.calls.filter((c) => c[0] === 'from' && c[1] === badge);
+  assert.equal(froms.length, 1, 'one from tween on the badge');
+  const offerAt = tl.calls.find((c) => c[0] === 'addLabel' && c[1] === 'offer')[2];
+  const ctaAt = tl.calls.find((c) => c[0] === 'addLabel' && c[1] === 'cta')[2];
+  assert.ok(froms[0][3] > offerAt && froms[0][3] < ctaAt, 'positioned inside the offer frame');
 });

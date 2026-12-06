@@ -207,11 +207,11 @@ test('FRAMES: every tween is a from tween on one class selector with a duration 
   }
 });
 
-test('FRAMES: frame 1 shows the scene and route, frame 2 the price and period, frame 3 the CTA', () => {
+test('FRAMES: frame 1 shows the scene and route, frame 2 the price, period and badge, frame 3 the CTA', () => {
   const f = frames(loadAnimate());
   const targets = (fr) => fr.tweens.map((t) => t.target);
   for (const sel of ['.scene', '.route']) assert.ok(targets(f[0]).includes(sel), `destination animates ${sel}`);
-  for (const sel of ['.price', '.period']) assert.ok(targets(f[1]).includes(sel), `offer animates ${sel}`);
+  for (const sel of ['.price', '.period', '.badge']) assert.ok(targets(f[1]).includes(sel), `offer animates ${sel}`);
   assert.ok(targets(f[2]).includes('.cta'), 'cta animates .cta');
   const seen = new Map();
   f.forEach((fr, i) => {
@@ -234,6 +234,19 @@ test('FRAMES: a frame\'s tweens end by the next frame\'s start, and the CTA twee
   const last = Math.max(...all.map((t) => t.end));
   const enders = all.filter((t) => Math.abs(t.end - last) < EPS).map((t) => t.target);
   assert.deepEqual(enders, ['.cta'], 'the timeline ends on the CTA');
+});
+
+test('FRAMES: the badge fades and slides in from the right after the price, ending well before the CTA frame', () => {
+  const f = frames(loadAnimate());
+  const offer = f.find((fr) => fr.name === 'offer');
+  const badge = offer.tweens.filter((t) => t.target === '.badge');
+  assert.equal(badge.length, 1, 'one .badge tween');
+  const t = badge[0];
+  const price = offer.tweens.find((p) => p.target === '.price');
+  assert.ok(t.at > price.at, 'starts after the price');
+  assert.deepEqual(t.from, { opacity: 0, x: 16 }, 'from opacity 0, 16 px to the right');
+  const cta = f.find((fr) => fr.name === 'cta');
+  assert.ok(offer.start + t.at + t.duration <= cta.start - 1, 'ends at least 1 s before the CTA frame');
 });
 
 test('FRAMES: every target exists in the 300x250 markup', () => {

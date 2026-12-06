@@ -36,7 +36,7 @@ Done when:
 Depends on: 1.
 
 ## 3. Badge
-Status: todo
+Status: done
 
 The 300x250 shows the optional `Badge` in its own element only when the row has one, and nothing (no empty box) otherwise.
 

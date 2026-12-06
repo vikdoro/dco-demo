@@ -1,5 +1,5 @@
 // The banner's animation: a GSAP timeline in three frames (destination and route,
-// price and travel period, CTA end frame). The frame timings are data, kept apart
+// price, travel period and badge, CTA end frame). The frame timings are data, kept apart
 // from the GSAP calls, so they can be checked without a browser. Every tween is a
 // "from" tween, so the CSS layout is always the end frame and a banner whose GSAP
 // failed to load simply shows it.
@@ -25,7 +25,8 @@ var Banner = Banner || {};
       start: 4,
       tweens: [
         { target: '.price', at: 0, duration: 0.5, from: { opacity: 0, x: -16 }, ease: 'power2.out' },
-        { target: '.period', at: 0.2, duration: 0.5, from: { opacity: 0, x: -16 }, ease: 'power2.out' }
+        { target: '.period', at: 0.2, duration: 0.5, from: { opacity: 0, x: -16 }, ease: 'power2.out' },
+        { target: '.badge', at: 0.4, duration: 0.5, from: { opacity: 0, x: 16 }, ease: 'power2.out' }
       ]
     },
     {

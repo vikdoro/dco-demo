@@ -27,6 +27,15 @@
   line-height: 14px;
 }
 
+.badge {
+  position: absolute;
+  top: 114px;
+  right: 10px;
+  max-width: 140px;
+  font-size: 10px;
+  line-height: 12px;
+}
+
 .headline {
   position: absolute;
   top: 150px;

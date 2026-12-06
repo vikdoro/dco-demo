@@ -1,5 +1,6 @@
 // Writes an offer into the DOM under a root element, driven by data attributes
-// (data-text, data-src, data-bg) whose values are offer keys.
+// (data-text, data-src, data-bg) whose values are offer keys. An element with
+// data-text that also has data-optional is hidden while its text is empty.
 var Banner = Banner || {};
 
 (function () {
@@ -28,6 +29,9 @@ var Banner = Banner || {};
       var text = valueOf(el, 'data-text');
       if (text !== null) {
         el.textContent = text;
+        if (el.getAttribute('data-optional') !== null) {
+          el.hidden = text === '';
+        }
       }
       var src = valueOf(el, 'data-src');
       if (src !== null && src !== '') {

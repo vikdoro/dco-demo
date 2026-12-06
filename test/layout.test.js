@@ -37,10 +37,11 @@ function read(file) {
   return fs.readFileSync(file, 'utf8');
 }
 
+// Like the browser: a boolean attribute with no value (hidden, data-optional) is "".
 function parseAttrs(text) {
   const attrs = {};
-  for (const m of text.matchAll(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*"([^"]*)"/g)) {
-    attrs[m[1].toLowerCase()] = m[2];
+  for (const m of text.matchAll(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*"([^"]*)")?/g)) {
+    attrs[m[1].toLowerCase()] = m[2] === undefined ? '' : m[2];
   }
   return attrs;
 }
@@ -226,4 +227,58 @@ test('stylesheets never hide an element by opacity: GSAP from tweens start from 
   const css = read(SHARED_CSS);
   const hidden = [...css.matchAll(/([^{}]+)\{[^}]*visibility\s*:\s*hidden/g)].map((m) => m[1].trim());
   assert.deepEqual(hidden, ['.banner'], 'only the banner itself waits for is-ready');
+});
+
+// --- the optional badge ---
+
+test('one badge element: an empty span.badge bound to badge, optional and hidden in the markup', () => {
+  const html = read(INDEX_FILE);
+  const badges = tags(html).filter((t) => t.attrs['data-text'] === 'badge');
+  assert.equal(badges.length, 1, 'one element has data-text="badge"');
+  const b = badges[0];
+  assert.equal(b.tag, 'span');
+  assert.match(b.attrs.class || '', /(^|\s)badge(\s|$)/, 'class "badge"');
+  assert.equal(b.attrs['data-optional'], '', 'data-optional, a boolean attribute');
+  assert.equal(b.attrs.hidden, '', 'hidden until the binding fills it');
+  assert.match(html, /<span\b[^>]*data-text="badge"[^>]*><\/span>/, 'empty in the markup');
+});
+
+test('the badge sits inside #banner, after the scene, so it draws over it', () => {
+  const html = read(INDEX_FILE);
+  const order = tags(html).map((t) => (t.attrs.class || '').split(/\s+/)[0]);
+  const at = (c) => order.indexOf(c);
+  assert.ok(at('banner') >= 0 && at('badge') > at('banner'), 'inside the banner');
+  assert.ok(at('badge') > at('scene'), 'after the scene');
+});
+
+test('data-optional appears only on the badge', () => {
+  const html = read(INDEX_FILE);
+  const optional = tags(html).filter((t) => 'data-optional' in t.attrs);
+  assert.deepEqual(optional.map((t) => t.attrs['data-text']), ['badge']);
+});
+
+test('banner.css hides any [hidden] element in the banner, and styles the badge size-neutrally', () => {
+  const css = read(SHARED_CSS);
+  assert.match(css, /\.banner\s+\[hidden\]\s*\{[^}]*display\s*:\s*none/, '.banner [hidden] { display: none }');
+  assert.match(css, /\.badge\s*\{[^}]*background\s*:/, '.badge has a background');
+  assert.match(css, /\.badge\s*\{[^}]*white-space\s*:\s*nowrap/, '.badge stays on one line');
+  for (const file of [SHARED_CSS, SIZE_CSS]) {
+    assert.doesNotMatch(read(file), /\.badge\b[^{]*\{[^}]*display\s*:\s*none/, `${path.basename(file)}: .badge is never display: none by its own rule`);
+  }
+});
+
+test('size.css places the badge absolutely in the scene\'s bottom-right corner, clear of logo and headline', () => {
+  const css = read(SIZE_CSS);
+  const rule = css.match(/\.badge\s*\{([^}]*)\}/);
+  assert.ok(rule, 'size.css has a .badge rule');
+  const decl = (name) => {
+    const m = rule[1].match(new RegExp('(?:^|;|\\s)' + name + '\\s*:\\s*([^;]+)'));
+    return m ? m[1].trim() : null;
+  };
+  assert.equal(decl('position'), 'absolute');
+  assert.equal(decl('top'), '114px');
+  assert.equal(decl('right'), '10px');
+  assert.equal(decl('font-size'), '10px');
+  assert.equal(decl('line-height'), '12px');
+  assert.equal(decl('max-width'), '140px');
 });

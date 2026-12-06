@@ -32,6 +32,10 @@ body {
   display: none;
 }
 
+.banner [hidden] {
+  display: none;
+}
+
 .route,
 .headline,
 .price,
@@ -51,6 +55,19 @@ body {
 .logo {
   color: #fff;
   font-weight: 700;
+}
+
+.badge {
+  background: #c8401f;
+  border-radius: 3px;
+  color: #fff;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  padding: 3px 7px;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .headline {
