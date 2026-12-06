@@ -504,7 +504,7 @@ test('300x250: size.css: the period is a full-width line under the headline, the
   const css = read(SIZE_CSS);
   const period = ruleDecls(css, '.period');
   assert.equal(period.position, 'absolute');
-  assert.equal(period.top, '191px');
+  assert.equal(period.top, '188px');
   assert.equal(period.left, '12px');
   assert.equal(period.right, '12px');
   assert.equal(period.bottom, undefined);

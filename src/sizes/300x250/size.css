@@ -56,7 +56,7 @@
 
 .period {
   position: absolute;
-  top: 191px;
+  top: 188px;
   left: 12px;
   right: 12px;
   font-size: 11px;
@@ -66,6 +66,7 @@
   position: absolute;
   right: 12px;
   bottom: 12px;
+  padding: 6px 14px;
   font-size: 13px;
   line-height: 16px;
 }

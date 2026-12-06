@@ -105,8 +105,10 @@ No `data-fit-step` (default 1 px). `data-fit-max` must equal the element's `font
 | Rule | Declarations |
 |---|---|
 | `.headline` | `position: absolute; top: 150px; left: 12px; right: 12px; height: 37px; font-size: 16px;` — the `max-height: 37px` and `overflow: hidden` lines are removed. 37 px is two lines at 16 px × 1.15 line-height; at 12 px three lines need 41.4 px, so the box allows at most two lines across the whole range. |
-| `.period` | `position: absolute; top: 191px; left: 12px; right: 12px; font-size: 11px;` — full width (276 px), between the headline (ends y 187) and the CTA (starts y 206). No `bottom`. |
+| `.period` | `position: absolute; top: 188px; left: 12px; right: 12px; font-size: 11px;` — full width (276 px), between the headline (ends y 187) and the CTA (starts y 210). No `bottom`. |
 | `.price` | `position: absolute; left: 12px; right: 132px; bottom: 12px; font-size: 22px;` — 156 px wide; `right: 132px` = CTA right margin 12 + widest CTA in the feed 112 ("Jetzt buchen", measured) + 8 gap. Comment this in the CSS. |
+
+Spacing adjusted at the user's request on 2026-12-06 for visual breathing room (period 3 px higher: `top: 188px`, was 191 px; `.cta` in `size.css` gains `padding: 6px 14px`, shared 8px 14px, so the CTA is 28 px tall and starts at y 210, was 206): the period line (ends y 201.2) now sits 8.8 px above the CTA, was 1.8 px. The CTA width (112 px max), `.price` and `.headline` are unchanged.
 
 **`src/shared/banner.css`** (size-neutral):
 - `.price`: `line-height: 1.15` (was 1) and `white-space: nowrap`.
