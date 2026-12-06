@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const ANIMATE_FILE = path.join(ROOT, 'src', 'shared', 'animate.js');
 // Every size under test (as in layout.test.js).
-const SIZES = ['300x250', '728x90'];
+const SIZES = ['300x250', '728x90', '300x600'];
 const indexFile = (size) => path.join(ROOT, 'src', 'sizes', size, 'index.html');
 const INDEX_FILE = indexFile('300x250');
 const FRAME_NAMES = ['destination', 'offer', 'cta'];

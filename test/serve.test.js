@@ -290,43 +290,45 @@ test('CLI: a bad IMAGE_DELAY_MS exits 1 with a message', () => {
   assert.match(result.stderr, /IMAGE_DELAY_MS must be a whole number of milliseconds/);
 });
 
-// --- the 728x90 size (feature 6): served like 300x250, with no server change ---
+// --- the 728x90 and 300x600 sizes (features 6 and 7): served like 300x250, with no server change ---
 
-test('server: / lists every size, 728x90 included', async () => {
-  await withServer(ROOT, async (port) => {
-    const body = (await request(port, 'GET', '/')).body.toString();
-    assert.match(body, /href="\/300x250\/"/);
-    assert.match(body, /href="\/728x90\/"/);
+for (const size of ['728x90', '300x600']) {
+  test(`server: / lists every size, ${size} included`, async () => {
+    await withServer(ROOT, async (port) => {
+      const body = (await request(port, 'GET', '/')).body.toString();
+      assert.match(body, /href="\/300x250\/"/);
+      assert.match(body, new RegExp(`href="/${size}/"`));
+    });
   });
-});
 
-test('server: /728x90 redirects to /728x90/', async () => {
-  await withServer(ROOT, async (port) => {
-    const res = await request(port, 'GET', '/728x90');
-    assert.equal(res.status, 301);
-    assert.equal(res.headers.location, '/728x90/');
+  test(`server: /${size} redirects to /${size}/`, async () => {
+    await withServer(ROOT, async (port) => {
+      const res = await request(port, 'GET', '/' + size);
+      assert.equal(res.status, 301);
+      assert.equal(res.headers.location, `/${size}/`);
+    });
   });
-});
 
-test('server: serves the 728x90 source with the same shared files beside it', async () => {
-  await withServer(ROOT, async (port) => {
-    const cases = [
-      ['/728x90/', 'src/sizes/728x90/index.html', /^text\/html; charset=utf-8$/],
-      ['/728x90/?row=de', 'src/sizes/728x90/index.html', /^text\/html; charset=utf-8$/],
-      ['/728x90/size.css', 'src/sizes/728x90/size.css', /^text\/css; charset=utf-8$/],
-      ['/728x90/banner.css', 'src/shared/banner.css', /^text\/css; charset=utf-8$/],
-      ['/728x90/fit.js', 'src/shared/fit.js', /^text\/javascript; charset=utf-8$/],
-      ['/728x90/main.js', 'src/shared/main.js', /^text\/javascript; charset=utf-8$/],
-      ['/728x90/images/lisbon.svg', 'src/shared/images/lisbon.svg', /^image\/svg\+xml$/],
-    ];
-    for (const [url, file, type] of cases) {
-      const res = await request(port, 'GET', url);
-      assert.equal(res.status, 200, `${url} -> 200`);
-      assert.match(res.headers['content-type'], type, `${url} content type`);
-      assert.deepEqual(res.body, fs.readFileSync(path.join(ROOT, file)), `${url} serves ${file}`);
-    }
-    for (const url of ['/728x90/../300x250/size.css', '/728x90/missing.js']) {
-      assert.equal((await request(port, 'GET', url)).status, 404, `${url} -> 404`);
-    }
+  test(`server: serves the ${size} source with the same shared files beside it`, async () => {
+    await withServer(ROOT, async (port) => {
+      const cases = [
+        [`/${size}/`, `src/sizes/${size}/index.html`, /^text\/html; charset=utf-8$/],
+        [`/${size}/?row=de`, `src/sizes/${size}/index.html`, /^text\/html; charset=utf-8$/],
+        [`/${size}/size.css`, `src/sizes/${size}/size.css`, /^text\/css; charset=utf-8$/],
+        [`/${size}/banner.css`, 'src/shared/banner.css', /^text\/css; charset=utf-8$/],
+        [`/${size}/fit.js`, 'src/shared/fit.js', /^text\/javascript; charset=utf-8$/],
+        [`/${size}/main.js`, 'src/shared/main.js', /^text\/javascript; charset=utf-8$/],
+        [`/${size}/images/lisbon.svg`, 'src/shared/images/lisbon.svg', /^image\/svg\+xml$/],
+      ];
+      for (const [url, file, type] of cases) {
+        const res = await request(port, 'GET', url);
+        assert.equal(res.status, 200, `${url} -> 200`);
+        assert.match(res.headers['content-type'], type, `${url} content type`);
+        assert.deepEqual(res.body, fs.readFileSync(path.join(ROOT, file)), `${url} serves ${file}`);
+      }
+      for (const url of [`/${size}/../300x250/size.css`, `/${size}/missing.js`]) {
+        assert.equal((await request(port, 'GET', url)).status, 404, `${url} -> 404`);
+      }
+    });
   });
-});
+}

@@ -12,7 +12,7 @@ const SIZES_DIR = path.join(ROOT, 'src', 'sizes');
 const SHARED_CSS = path.join(SHARED, 'banner.css');
 
 // Every size under test. A new size folder is one line here plus its row in SIZE_SPECS.
-const SIZES = ['300x250', '728x90'];
+const SIZES = ['300x250', '728x90', '300x600'];
 // Per size: the banner's dimensions and the fit limits its index.html declares.
 const SIZE_SPECS = {
   '300x250': {
@@ -24,6 +24,11 @@ const SIZE_SPECS = {
     width: 728,
     height: 90,
     fit: { headline: ['13', '18'], priceText: ['18', '26'], travelPeriod: ['10', '12'] },
+  },
+  '300x600': {
+    width: 300,
+    height: 600,
+    fit: { headline: ['18', '28'], priceText: ['26', '40'], travelPeriod: ['11', '14'] },
   },
 };
 const sizeDir = (size) => path.join(SIZES_DIR, size);
@@ -600,4 +605,111 @@ test('728x90: the headline box holds two lines at its maximum size', () => {
   // banner.css sets the headline's line-height to 1.15.
   assert.ok(px(headline.height) >= Math.floor(2 * px(headline['font-size']) * 1.15), 'two lines fit');
   assert.ok(px(headline.top) + px(headline.height) <= 90, 'inside the banner');
+});
+
+// --- 300x600 positions (feature 7) ---
+
+const HALF_PAGE_CSS = sizeCss('300x600');
+// Measured in Chrome at these sizes (spec: 07-300x600-layout.md): the widest route pill in the feed
+// ("Budapest → Lisszabon", 13 px with the shared padding) and the logo ("Vela Air", 14 px).
+const WIDEST_ROUTE_PX = 165;
+const LOGO_PX = 53;
+
+// The exact declarations of every 300x600 rule (spec: 07-300x600-layout.md, Layout).
+const HALF_PAGE = {
+  '.banner': { width: '300px', height: '600px' },
+  '.scene': { position: 'absolute', top: '0', left: '0', width: '300px', height: '300px' },
+  '.route': { position: 'absolute', top: '16px', left: '16px', 'font-size': '13px', 'line-height': '16px' },
+  '.logo': { position: 'absolute', top: '20px', right: '16px', 'font-size': '14px', 'line-height': '16px' },
+  '.badge': { position: 'absolute', top: '270px', right: '16px', 'max-width': '268px', 'font-size': '11px', 'line-height': '14px' },
+  '.headline': { position: 'absolute', top: '320px', left: '20px', width: '260px', height: '98px', 'font-size': '28px' },
+  '.period': { position: 'absolute', top: '452px', left: '20px', width: '260px', 'font-size': '14px' },
+  '.price': { position: 'absolute', top: '474px', left: '20px', width: '260px', 'font-size': '40px' },
+  '.cta': { position: 'absolute', left: '20px', bottom: '20px', width: '260px', padding: '12px 14px', 'text-align': 'center', 'font-size': '16px', 'line-height': '20px' },
+};
+
+test('300x600: size.css has exactly the specced rules and declarations', () => {
+  const css = read(HALF_PAGE_CSS);
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const selectors = [...bare.matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim());
+  assert.deepEqual(selectors.sort(), Object.keys(HALF_PAGE).sort(), 'one rule per element, no others');
+  for (const [selector, expected] of Object.entries(HALF_PAGE)) {
+    assert.deepEqual(ruleDecls(css, selector), expected, selector);
+  }
+});
+
+test('300x600: the scene is a full-width square at the top, so the whole 600x600 scene shows uncropped', () => {
+  const scene = ruleDecls(read(HALF_PAGE_CSS), '.scene');
+  assert.equal(px(scene.top), 0);
+  assert.equal(px(scene.left), 0);
+  assert.equal(px(scene.width), 300, 'full banner width');
+  assert.equal(px(scene.height), px(scene.width), 'square: object-fit cover crops nothing, the y 200 to 420 band included');
+  assert.equal(scene['object-position'], undefined, 'centred, the shared default');
+});
+
+test('300x600: route pill and logo share the top of the scene without touching; the badge sits on the scene\'s bottom edge', () => {
+  const css = read(HALF_PAGE_CSS);
+  const sceneH = px(ruleDecls(css, '.scene').height);
+  const route = ruleDecls(css, '.route');
+  const logo = ruleDecls(css, '.logo');
+  assert.equal(logo.left, undefined, 'logo positioned from the right');
+  const logoLeft = 300 - px(logo.right) - LOGO_PX;
+  assert.ok(logoLeft - (px(route.left) + WIDEST_ROUTE_PX) >= 16, `widest route ends at ${px(route.left) + WIDEST_ROUTE_PX}, logo starts at ${logoLeft}`);
+  // Route pill: line-height + 4 px padding top and bottom (banner.css). Logo centred on it.
+  const routeMid = px(route.top) + (px(route['line-height']) + 8) / 2;
+  const logoMid = px(logo.top) + px(logo['line-height']) / 2;
+  assert.equal(routeMid, logoMid, 'logo vertically centred on the route pill');
+  const badge = ruleDecls(css, '.badge');
+  // Badge: line-height + 3 px padding top and bottom (banner.css).
+  const badgeBottom = px(badge.top) + px(badge['line-height']) + 6;
+  assert.ok(badgeBottom <= sceneH - 8, `badge ends at ${badgeBottom}, on the scene`);
+  assert.ok(px(badge.top) >= sceneH / 2, 'on the lower half of the scene, clear of the route pill');
+  assert.ok(px(badge.right) + px(badge['max-width']) <= 300 - 16, 'the widest badge stays inside the banner margins');
+});
+
+test('300x600: the text column is one 260 px column under the scene, and the CTA is a full-width button', () => {
+  const css = read(HALF_PAGE_CSS);
+  for (const sel of ['.headline', '.period', '.price', '.cta']) {
+    const d = ruleDecls(css, sel);
+    assert.equal(d.left, '20px', `${sel} left`);
+    assert.equal(d.width, '260px', `${sel} width`);
+    assert.equal(px(d.left) + px(d.width), 300 - 20, `${sel} keeps a 20 px right margin`);
+  }
+  assert.equal(ruleDecls(css, '.cta')['text-align'], 'center');
+});
+
+test('300x600: the vertical stack does not overlap: scene, headline box, period, price, CTA', () => {
+  const css = read(HALF_PAGE_CSS);
+  const scene = ruleDecls(css, '.scene');
+  const headline = ruleDecls(css, '.headline');
+  const period = ruleDecls(css, '.period');
+  const price = ruleDecls(css, '.price');
+  const cta = ruleDecls(css, '.cta');
+  const sceneBottom = px(scene.top) + px(scene.height);
+  assert.ok(px(headline.top) - sceneBottom >= 16, 'gap after the scene (the scene overhangs ~12 px while it scales in)');
+  const headlineBottom = px(headline.top) + px(headline.height);
+  assert.ok(px(period.top) - headlineBottom >= 16, `headline box ends at ${headlineBottom}, period starts at ${px(period.top)}`);
+  // banner.css line heights: period 1.2, price 1.15.
+  const periodBottom = px(period.top) + Math.ceil(px(period['font-size']) * 1.2);
+  assert.ok(px(price.top) >= periodBottom, `period ends at ${periodBottom}, price starts at ${px(price.top)}`);
+  const priceBottom = px(price.top) + Math.ceil(px(price['font-size']) * 1.15);
+  const [padY] = cta.padding.split(/\s+/).map(px);
+  const ctaHeight = px(cta['line-height']) + 2 * padY;
+  assert.equal(ctaHeight, 44, 'a 44 px button');
+  const ctaTop = 600 - px(cta.bottom) - ctaHeight;
+  assert.ok(ctaTop - priceBottom >= 12, `price ends at ${priceBottom}, the CTA starts at ${ctaTop}`);
+  assert.ok(px(cta.bottom) >= 16, 'CTA clear of the bottom edge');
+});
+
+test('300x600: the headline box holds three lines at its maximum and four at its minimum', () => {
+  const html = read(indexFile('300x600'));
+  const headline = ruleDecls(read(HALF_PAGE_CSS), '.headline');
+  const h = px(headline.height);
+  const max = Number(SIZE_SPECS['300x600'].fit.headline[1]);
+  const min = Number(SIZE_SPECS['300x600'].fit.headline[0]);
+  assert.match(html, new RegExp('class="headline"[^>]*data-fit-max="' + max + '"'));
+  // banner.css sets the headline's line-height to 1.15.
+  assert.ok(h >= Math.ceil(3 * max * 1.15), `three lines at ${max} px fit in ${h}`);
+  assert.ok(h < Math.floor(4 * max * 1.15), 'not a four-line box at the maximum: short copy leaves no tall gap');
+  assert.ok(h >= Math.ceil(4 * min * 1.15), `four lines at the ${min} px minimum fit`);
 });

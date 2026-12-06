@@ -10,7 +10,7 @@ const ROOT = path.join(__dirname, '..');
 const SHARED = path.join(ROOT, 'src', 'shared');
 // Every size under test (as in layout.test.js). The tests default to 300x250; the
 // "every size" section at the end runs the whole flow against each size's markup.
-const SIZES = ['300x250', '728x90'];
+const SIZES = ['300x250', '728x90', '300x600'];
 const indexFile = (size) => path.join(ROOT, 'src', 'sizes', size, 'index.html');
 const INDEX_FILE = indexFile('300x250');
 const MAIN_FILE = path.join(SHARED, 'main.js');

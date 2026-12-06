@@ -11,7 +11,7 @@ const { spawnSync } = require('node:child_process');
 const ROOT = path.join(__dirname, '..');
 const BUILD_FILE = path.join(ROOT, 'build', 'build.js');
 // Every size under test (as in layout.test.js).
-const SIZES = ['300x250', '728x90'];
+const SIZES = ['300x250', '728x90', '300x600'];
 const ENABLER_URL = 'https://s0.2mdn.net/ads/studio/Enabler.js';
 const GSAP_URL = 'https://s0.2mdn.net/ads/studio/cached_libs/gsap_3.14.2_min.js';
 

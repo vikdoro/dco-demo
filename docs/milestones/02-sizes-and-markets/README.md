@@ -83,7 +83,7 @@ Done when:
 Depends on: 5.
 
 ## 7. 300x600 layout
-Status: todo
+Status: done
 
 A 300x600 size is added the same way as 728x90. This is the first thing to cut if the time box runs out.
 

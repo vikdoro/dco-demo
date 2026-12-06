@@ -1,0 +1,75 @@
+/* Top to bottom: square scene 0-300, headline 320-418, period 452, price 474, full-width CTA 536-580.
+   One 260 px text column, x 20-280. */
+.banner {
+  width: 300px;
+  height: 600px;
+}
+
+.scene {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 300px;
+  height: 300px;
+}
+
+.route {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  font-size: 13px;
+  line-height: 16px;
+}
+
+.logo {
+  position: absolute;
+  top: 20px;
+  right: 16px;
+  font-size: 14px;
+  line-height: 16px;
+}
+
+.badge {
+  position: absolute;
+  top: 270px;
+  right: 16px;
+  max-width: 268px;
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.headline {
+  position: absolute;
+  top: 320px;
+  left: 20px;
+  width: 260px;
+  height: 98px;
+  font-size: 28px;
+}
+
+.period {
+  position: absolute;
+  top: 452px;
+  left: 20px;
+  width: 260px;
+  font-size: 14px;
+}
+
+.price {
+  position: absolute;
+  top: 474px;
+  left: 20px;
+  width: 260px;
+  font-size: 40px;
+}
+
+.cta {
+  position: absolute;
+  left: 20px;
+  bottom: 20px;
+  width: 260px;
+  padding: 12px 14px;
+  text-align: center;
+  font-size: 16px;
+  line-height: 20px;
+}

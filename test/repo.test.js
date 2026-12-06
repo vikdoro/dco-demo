@@ -32,7 +32,7 @@ test('package.json has no npm dependencies', () => {
 });
 
 test('repo layout folders exist', () => {
-  for (const dir of ['src/shared', 'src/sizes/300x250', 'src/sizes/728x90', 'build', 'test']) {
+  for (const dir of ['src/shared', 'src/sizes/300x250', 'src/sizes/728x90', 'src/sizes/300x600', 'build', 'test']) {
     const full = path.join(ROOT, dir);
     assert.ok(fs.existsSync(full) && fs.statSync(full).isDirectory(), `${dir}/ exists`);
   }
