@@ -28,7 +28,7 @@ Done when:
 Depends on: none (builds on milestone 2's sizes).
 
 ## 2. Demo state
-Status: todo
+Status: done
 
 A pure function set turns the page's selection (viewer location, size, broken row, image option) into the banner iframe URL and back from the page's own query string, so any state is a shareable link.
 
