@@ -19,9 +19,12 @@
 //                                       { getState, setState, replay, getFrame }. Reads only env. The optional
 //                                       env.onFrame(frame) is called once for every banner iframe that comes
 //                                       into use (the landing one, or each load); not for a replay in place.
+//                                       The controller also renders the Broken row toggle (Demo.BROKEN_LABEL)
+//                                       into #row-switch: a click flips state.broken.
 //   Demo.start()                        the only code that reads the page globals (document, history,
 //                                       location, DemoManifest, setTimeout, clearTimeout), at call time;
-//                                       creates the feed table, then the controller with onFrame: table.watch
+//                                       creates the feed table, then the problem list, then the controller with
+//                                       onFrame: table.watch(frame) and problems.watch(frame)
 //   the last statement of this file calls Demo.start() when the page has #demo-controls and keeps the
 //   result in Demo.controller
 // The feed row table (feature 4), the row the banner shows laid out like the feed sheet:
@@ -33,6 +36,19 @@
 //   Demo.createFeedTable(env)           env = { document, setTimeout, clearTimeout }; renders the header and
 //                                       returns { watch(frame) }, which shows the waiting message, polls the
 //                                       frame and fills the table; a newer watch drops an older one
+// The problem list "What the banner fixed" (feature 5), what the validator and the text fitter changed:
+//   Demo.BROKEN_LABEL                   the toggle's label, 'Broken row'
+//   Demo.PROBLEM_FIELDS                 offer key -> label and what the banner does when it drops the value
+//   Demo.PROBLEM_VALUE_MAX              values are cut to this many characters (40) in the lines
+//   Demo.NO_PROBLEMS_TEXT               the one clean line
+//   Demo.describeProblems(offerProblems, fitProblems, imageFailed)
+//                                       new { kind: 'feed' | 'image' | 'fit' | 'ok', field, text } lines in plain
+//                                       English, never empty, never throws (pure)
+//   Demo.readProblems(win)              { offerProblems, fitProblems, imageFailed } of a banner window once its
+//                                       #banner has the class is-ready, else null; reads win only
+//   Demo.createProblemList(env)         env = { document, setTimeout, clearTimeout }; returns { watch(frame) },
+//                                       which polls like the feed table (one private shared poller) and lists
+//                                       the lines; a newer watch drops an older one
 var Demo = Demo || {};
 
 Demo.LOCATIONS = [ // viewer location -> ?row= key of the banner; order = button order
@@ -63,6 +79,22 @@ Demo.FEED_FIELDS = [ // plan order; kind 'url' = Studio's { Url } object
 ];
 Demo.FEED_POLL_MS = 250;
 Demo.FEED_TIMEOUT_MS = 15000;
+
+Demo.BROKEN_LABEL = 'Broken row';
+Demo.PROBLEM_FIELDS = [ // offer key -> label; dropped = what the banner does when it leaves the value out
+  { key: 'originCity', label: 'Origin city', dropped: 'the route is not shown' },
+  { key: 'destinationCity', label: 'Destination city', dropped: 'the route is not shown' },
+  { key: 'headline', label: 'Headline', dropped: 'it is left out' },
+  { key: 'priceText', label: 'Price', dropped: 'no price is shown' },
+  { key: 'travelPeriod', label: 'Travel period', dropped: 'no travel dates are shown' },
+  { key: 'cta', label: 'Button text', dropped: 'it is left out' },
+  { key: 'imageUrl', label: 'Image URL', dropped: 'the banner is shown without an image' },
+  { key: 'backgroundColor', label: 'Background colour', dropped: 'it is left out' },
+  { key: 'exitUrl', label: 'Click-through URL', dropped: 'it is left out' },
+  { key: 'badge', label: 'Badge', dropped: 'no badge is shown' }
+];
+Demo.PROBLEM_VALUE_MAX = 40;
+Demo.NO_PROBLEMS_TEXT = 'No problems: the row is complete, the image loaded and every text fits.';
 
 (function () {
   var hasOwn = Object.prototype.hasOwnProperty;
@@ -339,6 +371,57 @@ Demo.FEED_TIMEOUT_MS = 15000;
   };
 
   var FEED_IDS = ['feed-row', 'feed-row-head', 'feed-row-cells'];
+  var FEED_WAIT_TEXT = 'Waiting for the banner to read the feed…';
+  var PROBLEMS_WAIT_TEXT = 'Waiting for the banner…';
+
+  function emptyElement(el) {
+    while (el.firstChild) {
+      el.removeChild(el.firstChild);
+    }
+  }
+
+  // Polls the banner iframe until read(win) gives a value. Returns watch(frame): each call drops the
+  // earlier watch of this poller (token, pending timer), then polls at once and every FEED_POLL_MS through
+  // env.setTimeout, for at most FEED_TIMEOUT_MS. The frame's contentWindow is read again on every poll.
+  // A non-null read goes to onValue(value); running out of time goes to onTimeout().
+  function framePoller(env, read, onValue, onTimeout) {
+    var token = 0;
+    var timer = null;
+
+    return function watch(frame) {
+      token += 1;
+      var mine = token;
+      var waited = 0;
+      if (timer !== null) {
+        env.clearTimeout(timer);
+        timer = null;
+      }
+
+      function poll() {
+        if (mine !== token) {
+          return;
+        }
+        timer = null;
+        var win = null;
+        try {
+          win = frame.contentWindow;
+        } catch (e) {
+          win = null;
+        }
+        var value = read(win);
+        if (value !== null) {
+          onValue(value);
+        } else if (waited >= Demo.FEED_TIMEOUT_MS) {
+          onTimeout();
+        } else {
+          waited += Demo.FEED_POLL_MS;
+          timer = env.setTimeout(poll, Demo.FEED_POLL_MS);
+        }
+      }
+
+      poll();
+    };
+  }
 
   // The feed row table. env = { document, setTimeout, clearTimeout }; everything goes through env.
   // Throws a TypeError naming the id of a missing element. Returns { watch(frame) }: watch shows the
@@ -355,17 +438,9 @@ Demo.FEED_TIMEOUT_MS = 15000;
     }
     var head = els['feed-row-head'];
     var body = els['feed-row-cells'];
-    var token = 0;
-    var timer = null;
-
-    function empty(el) {
-      while (el.firstChild) {
-        el.removeChild(el.firstChild);
-      }
-    }
 
     function showMessage(text) {
-      empty(body);
+      emptyElement(body);
       var td = doc.createElement('td');
       td.setAttribute('class', 'feed-wait');
       td.setAttribute('colspan', String(Demo.FEED_FIELDS.length));
@@ -379,7 +454,7 @@ Demo.FEED_TIMEOUT_MS = 15000;
         return;
       }
       var cells = Demo.rowTable(row).cells;
-      empty(body);
+      emptyElement(body);
       for (var k = 0; k < cells.length; k++) {
         var td = doc.createElement('td');
         var cls = 'feed-cell';
@@ -395,55 +470,246 @@ Demo.FEED_TIMEOUT_MS = 15000;
       }
     }
 
-    empty(head);
+    emptyElement(head);
     for (i = 0; i < Demo.FEED_FIELDS.length; i++) {
       var th = doc.createElement('th');
       th.setAttribute('scope', 'col');
       th.textContent = Demo.FEED_FIELDS[i].field;
       head.appendChild(th);
     }
-    showMessage('Waiting for the banner to read the feed…');
+    showMessage(FEED_WAIT_TEXT);
     els['feed-row'].hidden = false;
 
+    var poll = framePoller(env, Demo.readFeedRow, function (result) {
+      showRow(result.row);
+    }, function () {
+      showMessage('The banner did not report its feed row.');
+    });
+
     function watch(frame) {
-      token += 1;
-      var mine = token;
-      var waited = 0;
-      if (timer !== null) {
-        env.clearTimeout(timer);
-        timer = null;
-      }
-      showMessage('Waiting for the banner to read the feed…');
-
-      function poll() {
-        if (mine !== token) {
-          return;
-        }
-        timer = null;
-        var win = null;
-        try {
-          win = frame.contentWindow;
-        } catch (e) {
-          win = null;
-        }
-        var result = Demo.readFeedRow(win);
-        if (result !== null) {
-          showRow(result.row);
-        } else if (waited >= Demo.FEED_TIMEOUT_MS) {
-          showMessage('The banner did not report its feed row.');
-        } else {
-          waited += Demo.FEED_POLL_MS;
-          timer = env.setTimeout(poll, Demo.FEED_POLL_MS);
-        }
-      }
-
-      poll();
+      showMessage(FEED_WAIT_TEXT);
+      poll(frame);
     }
 
     return { watch: watch };
   };
 
-  var ELEMENT_IDS = ['banner-frame', 'demo-controls', 'location-switch', 'size-switch', 'replay-button', 'demo-status'];
+  // Plain-English problem lines (feature 5). Everything below is pure: it reads its arguments and the
+  // tables above only.
+  var PROBLEM_ELSE_DROPPED = 'it is left out';
+
+  // The entries of a problem list as { field, reason, value, used, size } (each read once), skipping holes,
+  // non-objects and entries that throw. [] when list is not an array (the iframe's realm counts) or
+  // cannot be read.
+  function readEntries(list) {
+    var entries = [];
+    var length;
+    try {
+      if (!Array.isArray(list)) {
+        return entries;
+      }
+      length = list.length;
+    } catch (e) {
+      return entries;
+    }
+    for (var i = 0; i < length; i++) {
+      try {
+        var entry = list[i];
+        if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+          continue;
+        }
+        entries.push({ field: entry.field, reason: entry.reason, value: entry.value, used: entry.used, size: entry.size });
+      } catch (e) {
+        continue;
+      }
+    }
+    return entries;
+  }
+
+  // The display text of a value, or null when there is none to quote. Strings have their whitespace
+  // collapsed and are cut to PROBLEM_VALUE_MAX characters (never inside a surrogate pair); finite numbers
+  // and booleans are read as their text; anything else is not shown and never has toString called.
+  function shown(v) {
+    if (typeof v === 'number' && isFinite(v) || typeof v === 'boolean') {
+      return String(v);
+    }
+    if (typeof v !== 'string') {
+      return null;
+    }
+    var text = v.replace(/\s+/g, ' ').replace(/^ | $/g, '');
+    if (text === '') {
+      return null;
+    }
+    if (text.length > Demo.PROBLEM_VALUE_MAX) {
+      var cut = text.slice(0, Demo.PROBLEM_VALUE_MAX - 1);
+      var last = cut.charCodeAt(cut.length - 1);
+      if (last >= 0xD800 && last <= 0xDBFF) {
+        cut = cut.slice(0, cut.length - 1);
+      }
+      text = cut + '…';
+    }
+    return text;
+  }
+
+  // ' “value”' for a value that can be shown, else ''.
+  function quoted(v) {
+    var text = shown(v);
+    return text === null ? '' : ' “' + text + '”';
+  }
+
+  // { label, dropped } of a field name: a table entry by ===, a named unknown field, or "A field".
+  function fieldInfo(field) {
+    for (var i = 0; i < Demo.PROBLEM_FIELDS.length; i++) {
+      if (Demo.PROBLEM_FIELDS[i].key === field) {
+        return { label: Demo.PROBLEM_FIELDS[i].label, dropped: Demo.PROBLEM_FIELDS[i].dropped };
+      }
+    }
+    var name = typeof field === 'string' ? shown(field) : null;
+    return { label: name === null ? 'A field' : 'Field “' + name + '”', dropped: PROBLEM_ELSE_DROPPED };
+  }
+
+  function feedLine(entry) {
+    var info = fieldInfo(entry.field);
+    var wrong;
+    if (entry.reason === 'empty') {
+      wrong = info.label + ' was blank';
+    } else if (entry.reason === 'unpaired') {
+      var partner = 'nothing';
+      if (entry.field === 'originCity') {
+        partner = 'no destination city';
+      } else if (entry.field === 'destinationCity') {
+        partner = 'no origin city';
+      }
+      wrong = info.label + quoted(entry.value) + ' has ' + partner + ' to go with it';
+    } else {
+      wrong = info.label + quoted(entry.value) + ' could not be used';
+    }
+    var used = shown(entry.used);
+    return wrong + ', so ' + (used === null ? info.dropped : '“' + used + '” is used instead') + '.';
+  }
+
+  function fitLine(entry) {
+    var label = fieldInfo(entry.field).label;
+    if (entry.reason === 'overflow') {
+      var size = '';
+      if (typeof entry.size === 'number' && isFinite(entry.size) && entry.size > 0) {
+        size = ' (' + String(Math.round(entry.size * 100) / 100) + ' px)';
+      }
+      return label + ' is too long for its space, so it is shown at its smallest size' + size + ' and may be cut off.';
+    }
+    if (entry.reason === 'limits') {
+      return label + ' has broken size settings in the template, so it was not resized.';
+    }
+    return label + ' could not be fitted to its space.';
+  }
+
+  // The lines for what the banner reported: one per feed problem, then the missing image (unless a feed
+  // problem is already about the image URL), then one per fit problem; the clean line when there are none.
+  // New objects each call, never empty, never throws.
+  Demo.describeProblems = function (offerProblems, fitProblems, imageFailed) {
+    var lines = [];
+    var feed = readEntries(offerProblems);
+    var fit = readEntries(fitProblems);
+    var imageNamed = false;
+    var i;
+    for (i = 0; i < feed.length; i++) {
+      var field = typeof feed[i].field === 'string' ? feed[i].field : null;
+      if (field === 'imageUrl') {
+        imageNamed = true;
+      }
+      lines.push({ kind: 'feed', field: field, text: feedLine(feed[i]) });
+    }
+    if (imageFailed === true && !imageNamed) {
+      lines.push({ kind: 'image', field: 'imageUrl', text: 'The image did not load, so the banner is shown without it.' });
+    }
+    for (i = 0; i < fit.length; i++) {
+      lines.push({ kind: 'fit', field: typeof fit[i].field === 'string' ? fit[i].field : null, text: fitLine(fit[i]) });
+    }
+    if (lines.length === 0) {
+      lines.push({ kind: 'ok', field: null, text: Demo.NO_PROBLEMS_TEXT });
+    }
+    return lines;
+  };
+
+  // { offerProblems, fitProblems, imageFailed } once the banner is revealed: Banner.offerProblems is an
+  // array and #banner has the class is-ready (set with no-image in the same preload callback, so the
+  // image outcome is final). null before that, and for any window that cannot be read. Reads win only.
+  Demo.readProblems = function (win) {
+    try {
+      if (!win || !win.Banner || !Array.isArray(win.Banner.offerProblems)) {
+        return null;
+      }
+      var root = win.document ? win.document.getElementById('banner') : null;
+      if (!root) {
+        return null;
+      }
+      var cls = root.getAttribute('class');
+      var tokens = ' ' + (typeof cls === 'string' ? cls : '').replace(/\s+/g, ' ') + ' ';
+      if (tokens.indexOf(' is-ready ') === -1) {
+        return null;
+      }
+      return {
+        offerProblems: win.Banner.offerProblems,
+        fitProblems: Array.isArray(win.Banner.fitProblems) ? win.Banner.fitProblems : [],
+        imageFailed: tokens.indexOf(' no-image ') !== -1
+      };
+    } catch (e) {
+      return null;
+    }
+  };
+
+  var PROBLEM_IDS = ['problems', 'problems-list'];
+
+  // The problem list. env = { document, setTimeout, clearTimeout }; everything goes through env. Throws a
+  // TypeError naming the id of a missing element. Returns { watch(frame) }: watch shows the waiting line,
+  // then polls the frame until its banner is revealed, and lists what the banner fixed.
+  Demo.createProblemList = function (env) {
+    var doc = env.document;
+    var els = {};
+    for (var i = 0; i < PROBLEM_IDS.length; i++) {
+      els[PROBLEM_IDS[i]] = doc.getElementById(PROBLEM_IDS[i]);
+      if (els[PROBLEM_IDS[i]] === null || els[PROBLEM_IDS[i]] === undefined) {
+        throw new TypeError('the demo page has no #' + PROBLEM_IDS[i]);
+      }
+    }
+    var list = els['problems-list'];
+
+    function addItem(cls, text) {
+      var li = doc.createElement('li');
+      li.setAttribute('class', cls);
+      li.textContent = text;
+      list.appendChild(li);
+    }
+
+    function showMessage(text) {
+      emptyElement(list);
+      addItem('problem-wait', text);
+    }
+
+    function showReport(report) {
+      var lines = Demo.describeProblems(report.offerProblems, report.fitProblems, report.imageFailed);
+      emptyElement(list);
+      for (var k = 0; k < lines.length; k++) {
+        addItem('problem is-' + lines[k].kind, lines[k].text);
+      }
+    }
+
+    showMessage(PROBLEMS_WAIT_TEXT);
+    els['problems'].hidden = false;
+
+    var poll = framePoller(env, Demo.readProblems, showReport, function () {
+      showMessage('The banner did not report what it fixed.');
+    });
+
+    function watch(frame) {
+      showMessage(PROBLEMS_WAIT_TEXT);
+      poll(frame);
+    }
+
+    return { watch: watch };
+  };
+
+  var ELEMENT_IDS = ['banner-frame', 'demo-controls', 'location-switch', 'row-switch', 'size-switch', 'replay-button', 'demo-status'];
 
   // Wires the page. env = { document, history, location, sizes }; everything the page does goes
   // through env, so a test can pass fakes. Throws a TypeError naming the id of a missing element.
@@ -549,7 +815,7 @@ Demo.FEED_TIMEOUT_MS = 15000;
       b.setAttribute('class', 'switch-button');
       b.textContent = label;
       b.addEventListener('click', function () {
-        setState(change);
+        setState(typeof change === 'function' ? change() : change);
       });
       container.appendChild(b);
       pressedRules.push({ el: b, isPressed: isPressed });
@@ -563,20 +829,25 @@ Demo.FEED_TIMEOUT_MS = 15000;
         });
       })(Demo.LOCATIONS[i2]);
     }
-    var shown = [];
+    addSwitchButton(els['row-switch'], Demo.BROKEN_LABEL, function () {
+      return { broken: !state.broken };
+    }, function () {
+      return state.broken;
+    });
+    var offered = [];
     if (Array.isArray(sizes)) {
       for (i2 = 0; i2 < sizes.length; i2++) {
-        if (Demo.sizeDimensions(sizes[i2]) !== null && shown.indexOf(sizes[i2]) === -1) {
-          shown.push(sizes[i2]);
+        if (Demo.sizeDimensions(sizes[i2]) !== null && offered.indexOf(sizes[i2]) === -1) {
+          offered.push(sizes[i2]);
         }
       }
     }
-    for (i2 = 0; i2 < shown.length; i2++) {
+    for (i2 = 0; i2 < offered.length; i2++) {
       (function (size) {
         addSwitchButton(els['size-switch'], size, { size: size }, function () {
           return state.size === size;
         });
-      })(shown[i2]);
+      })(offered[i2]);
     }
     els['replay-button'].addEventListener('click', function () {
       replay();
@@ -608,7 +879,7 @@ Demo.FEED_TIMEOUT_MS = 15000;
     var manifest = typeof DemoManifest === 'undefined' ? undefined : DemoManifest;
     var timeoutFn = setTimeout;
     var clearFn = clearTimeout;
-    var table = Demo.createFeedTable({
+    var timerEnv = {
       document: document,
       setTimeout: function (fn, ms) {
         return timeoutFn(fn, ms);
@@ -616,13 +887,18 @@ Demo.FEED_TIMEOUT_MS = 15000;
       clearTimeout: function (id) {
         clearFn(id);
       }
-    });
+    };
+    var table = Demo.createFeedTable(timerEnv);
+    var problems = Demo.createProblemList(timerEnv);
     return Demo.createController({
       document: document,
       history: history,
       location: location,
       sizes: Demo.sizeNames(manifest),
-      onFrame: table.watch
+      onFrame: function (frame) {
+        table.watch(frame);
+        problems.watch(frame);
+      }
     });
   };
 })();

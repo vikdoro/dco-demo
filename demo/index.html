@@ -18,6 +18,10 @@
         <div id="location-switch" class="switch-buttons"></div>
       </fieldset>
       <fieldset class="switch">
+        <legend>Feed</legend>
+        <div id="row-switch" class="switch-buttons"></div>
+      </fieldset>
+      <fieldset class="switch">
         <legend>Size</legend>
         <div id="size-switch" class="switch-buttons"></div>
       </fieldset>
@@ -26,6 +30,11 @@
     </section>
     <section class="stage" aria-label="Banner preview">
       <iframe id="banner-frame" class="banner-frame" title="Vela Air banner preview" src="300x250/?row=en" width="300" height="250"></iframe>
+    </section>
+    <section id="problems" class="problems" aria-labelledby="problems-heading" hidden>
+      <h2 id="problems-heading">What the banner fixed</h2>
+      <p class="problems-note">The banner checks the feed row before showing it and replaces or leaves out anything it cannot use. Live, these notes go only to the browser console.</p>
+      <ul id="problems-list" class="problems-list" aria-live="polite"></ul>
     </section>
     <section id="feed-row" class="feed" aria-label="Feed row" hidden>
       <p class="feed-note">In Studio the ad server picks this feed row for each viewer; here the viewer-location switch stands in for it.</p>

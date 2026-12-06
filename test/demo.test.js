@@ -1598,8 +1598,8 @@ test('demo/index.html: the feed table is hidden markup after the banner, with a 
   const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
   const m = /<section\b([^>]*)>([\s\S]*?)<\/section>/g;
   const sections = [...main.matchAll(m)];
-  assert.equal(sections.length, 3, 'controls, stage, feed row');
-  const feed = sections[2];
+  assert.equal(sections.length, 4, 'controls, stage, problems (feature 5), feed row');
+  const feed = sections[3];
   const a = Object.fromEntries(htmlAttrs(feed[1]));
   assert.equal(a.id, 'feed-row');
   assert.equal(a.class, 'feed');
@@ -1856,5 +1856,626 @@ test('Demo.start: wires the feed table to the controller with the page\'s timers
   frameOf(page).win = readyWindow(realContent('de'));
   timers.advance(250);
   assert.equal(tableView(page).cells[3], 'ab 49 €');
+  assert.deepEqual(Object.keys(context).sort(), ['Demo', 'DemoManifest', 'clearTimeout', 'document', 'history', 'location', 'setTimeout']);
+});
+
+// --- broken row and problems (milestone 3, feature 5) ------------------------------------------
+// Demo.describeProblems(offerProblems, fitProblems, imageFailed) turns what the banner reports into
+// short plain-English lines. Demo.readProblems(win) reads the report from a banner window once the
+// banner is revealed (#banner has the class is-ready). Demo.createProblemList(env) shows the lines
+// beside the banner and, like the feed table, polls each new banner iframe. The controller gains a
+// "Broken row" toggle in #row-switch. The problem arrays come from the real src/shared/offer.js and
+// validate.js run on the real mock feed, so the fakes have the real shapes (plain objects, the
+// value as readOffer trimmed it, the default that was used).
+
+const NO_PROBLEMS = 'No problems: the row is complete, the image loaded and every text fits.';
+const IMAGE_LINE = 'The image did not load, so the banner is shown without it.';
+const PROBLEMS_WAIT = 'Waiting for the banner…';
+const PROBLEMS_TIMEOUT = 'The banner did not report what it fixed.';
+const BROKEN_LINES = [
+  'Headline was blank, so “Low fares across Europe” is used instead.',
+  'Price “#N/A” could not be used, so no price is shown.',
+  'Button text was blank, so “Book now” is used instead.',
+  'Background colour “#0B3D5” could not be used, so “#1C2B36” is used instead.',
+  'Click-through URL was blank, so “https://www.example.com/vela-air/” is used instead.',
+];
+
+// The real validator, loaded as the banner loads it.
+function realBanner() {
+  const context = vm.createContext({});
+  for (const name of ['offer.js', 'validate.js']) {
+    const file = path.join(ROOT, 'src', 'shared', name);
+    vm.runInContext(read(file), context, { filename: file });
+  }
+  return context.Banner;
+}
+
+// Banner.offerProblems as main.js sets it for a banner opened with ?row=<key>.
+function realProblems(key) {
+  const Banner = realBanner();
+  return Banner.validateOffer(Banner.readOffer(realContent(key))).problems;
+}
+
+// The #banner root of a banner document: only getAttribute('class') is used.
+function bannerRoot(classes) {
+  return { id: 'banner', getAttribute(name) { return name === 'class' ? classes : null; } };
+}
+
+// A banner window after main.js has run and the preload has finished: Banner.offerProblems and
+// fitProblems set, #banner carries "banner is-ready" (plus "no-image" when the image failed).
+// Measured in Chrome: the broken row in every size reports the five problems, [] fit problems and
+// "banner no-image is-ready"; en, de, hu report [] and [] and "banner is-ready".
+function doneWindow(key, options = {}) {
+  const content = realContent(key);
+  const classes = options.classes !== undefined ? options.classes : key === 'broken' ? 'banner no-image is-ready' : 'banner is-ready';
+  return {
+    Banner: {
+      offerProblems: options.offerProblems !== undefined ? options.offerProblems : realProblems(key),
+      fitProblems: options.fitProblems !== undefined ? options.fitProblems : [],
+      replay() { return true; },
+    },
+    dynamicContent: content,
+    document: { getElementById(id) { return id === 'banner' ? bannerRoot(classes) : null; } },
+  };
+}
+
+function texts(lines) {
+  return plain(lines).map((l) => l.text);
+}
+
+// The page with the feed table and the problem list wired to the controller, as Demo.start wires them.
+function startWithProblems(search = '', options = {}) {
+  const context = options.trapped ? loadTrappedWithHistory() : load();
+  const page = fakePage(PAGE_URL + search);
+  const timers = fakeTimers();
+  const env = { document: page.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout };
+  const table = context.Demo.createFeedTable(env);
+  const problems = context.Demo.createProblemList(env);
+  const frames = [];
+  const controller = context.Demo.createController({
+    document: page.doc,
+    history: page.history,
+    location: page.location,
+    sizes: SIZES,
+    onFrame(frame) {
+      frames.push(frame);
+      table.watch(frame);
+      problems.watch(frame);
+    },
+  });
+  return { Demo: context.Demo, controller, table, problems, timers, frames, ...page };
+}
+
+// What the list shows: each item's text and class.
+function problemView(page) {
+  const items = page.doc.getElementById('problems-list').children;
+  return {
+    texts: items.map((li) => li.textContent),
+    tags: items.map((li) => li.tagName),
+    classes: items.map((li) => li.getAttribute('class')),
+  };
+}
+
+test('the real broken row reports the five measured feed problems, and en, de, hu report none', () => {
+  assert.deepEqual(plain(realProblems('broken')), [
+    { field: 'headline', reason: 'empty', value: '', used: 'Low fares across Europe' },
+    { field: 'priceText', reason: 'invalid', value: '#N/A', used: '' },
+    { field: 'cta', reason: 'empty', value: '', used: 'Book now' },
+    { field: 'backgroundColor', reason: 'invalid', value: '#0B3D5', used: '#1C2B36' },
+    { field: 'exitUrl', reason: 'empty', value: '', used: 'https://www.example.com/vela-air/' },
+  ], 'the image path images/paris.svg is well formed: its failure shows only as the no-image class');
+  for (const key of ['en', 'de', 'hu']) {
+    assert.deepEqual(plain(realProblems(key)), [], key);
+  }
+});
+
+test('Demo.describeProblems: the broken row gives one line per feed problem, then the missing image', () => {
+  const { Demo } = load();
+  const lines = plain(Demo.describeProblems(realProblems('broken'), [], true));
+  assert.deepEqual(lines.map((l) => l.text), BROKEN_LINES.concat([IMAGE_LINE]));
+  assert.deepEqual(lines.map((l) => l.kind), ['feed', 'feed', 'feed', 'feed', 'feed', 'image']);
+  assert.deepEqual(lines.map((l) => l.field), ['headline', 'priceText', 'cta', 'backgroundColor', 'exitUrl', 'imageUrl']);
+  for (const line of lines) {
+    assert.deepEqual(Object.keys(line), ['kind', 'field', 'text']);
+  }
+});
+
+test('Demo.describeProblems: nothing to report gives the one clean line', () => {
+  const { Demo } = load();
+  const ok = [{ kind: 'ok', field: null, text: NO_PROBLEMS }];
+  assert.deepEqual(plain(Demo.describeProblems([], [], false)), ok);
+  assert.deepEqual(plain(Demo.describeProblems(realProblems('en'), [], false)), ok);
+  for (const flag of [undefined, null, 1, 'true', {}]) {
+    assert.deepEqual(plain(Demo.describeProblems([], [], flag)), ok, `imageFailed ${String(flag)}: only true counts`);
+  }
+  assert.deepEqual(plain(Demo.describeProblems()), ok, 'no arguments');
+});
+
+test('Demo.describeProblems: a label and a plain line for every field the validator reports', () => {
+  const { Demo } = load();
+  const Banner = realBanner();
+  const all = Banner.validateOffer({ badge: 5 }).problems;
+  assert.deepEqual(texts(Demo.describeProblems(all, [], true)), [
+    'Origin city was blank, so the route is not shown.',
+    'Destination city was blank, so the route is not shown.',
+    'Headline was blank, so “Low fares across Europe” is used instead.',
+    'Price was blank, so no price is shown.',
+    'Travel period was blank, so no travel dates are shown.',
+    'Button text was blank, so “Book now” is used instead.',
+    'Image URL was blank, so the banner is shown without an image.',
+    'Background colour was blank, so “#1C2B36” is used instead.',
+    'Click-through URL was blank, so “https://www.example.com/vela-air/” is used instead.',
+    'Badge “5” could not be used, so no badge is shown.',
+  ], 'an imageUrl problem already says the image is missing: no second image line');
+  const bad = Banner.validateOffer({
+    originCity: 'London', destinationCity: 'Paris', headline: '#REF!', priceText: '€9', travelPeriod: 'null',
+    cta: 'Go', imageUrl: 'javascript:alert(1)', backgroundColor: '#FFFFFF', exitUrl: 'ftp://x', badge: '#N/A',
+  }).problems;
+  assert.deepEqual(texts(Demo.describeProblems(bad, [], false)), [
+    'Headline “#REF!” could not be used, so “Low fares across Europe” is used instead.',
+    'Travel period “null” could not be used, so no travel dates are shown.',
+    'Image URL “javascript:alert(1)” could not be used, so the banner is shown without an image.',
+    'Background colour “#FFFFFF” could not be used, so “#1C2B36” is used instead.',
+    'Click-through URL “ftp://x” could not be used, so “https://www.example.com/vela-air/” is used instead.',
+    'Badge “#N/A” could not be used, so no badge is shown.',
+  ]);
+});
+
+test('Demo.describeProblems: an unpaired city names the missing partner', () => {
+  const { Demo } = load();
+  const Banner = realBanner();
+  const offer = { originCity: 'London', destinationCity: ' ', headline: 'H', priceText: 'P', travelPeriod: 'T', cta: 'C', imageUrl: 'a.svg', backgroundColor: '#000000', exitUrl: 'https://a.b/' };
+  assert.deepEqual(texts(Demo.describeProblems(Banner.validateOffer(offer).problems, [], false)), [
+    'Origin city “London” has no destination city to go with it, so the route is not shown.',
+    'Destination city was blank, so the route is not shown.',
+  ]);
+  offer.originCity = '';
+  offer.destinationCity = 'Paris';
+  assert.deepEqual(texts(Demo.describeProblems(Banner.validateOffer(offer).problems, [], false)), [
+    'Origin city was blank, so the route is not shown.',
+    'Destination city “Paris” has no origin city to go with it, so the route is not shown.',
+  ]);
+  assert.deepEqual(texts(Demo.describeProblems([{ field: 'headline', reason: 'unpaired', value: 'x', used: '' }], [], false)), [
+    'Headline “x” has nothing to go with it, so it is left out.',
+  ], 'unpaired on another field: a generic partner phrase');
+});
+
+test('Demo.describeProblems: text that does not fit, in the fit.js shapes', () => {
+  const { Demo } = load();
+  const lines = plain(Demo.describeProblems([], [
+    { field: 'headline', reason: 'overflow', size: 14 },
+    { field: 'priceText', reason: 'overflow', size: 12.5 },
+    { field: 'cta', reason: 'overflow', size: null },
+    { field: 'travelPeriod', reason: 'limits', size: null },
+    { field: 'route', reason: 'overflow', size: 10 },
+    { field: 'headline', reason: 'squeezed', size: 9 },
+  ], false));
+  assert.deepEqual(lines.map((l) => l.text), [
+    'Headline is too long for its space, so it is shown at its smallest size (14 px) and may be cut off.',
+    'Price is too long for its space, so it is shown at its smallest size (12.5 px) and may be cut off.',
+    'Button text is too long for its space, so it is shown at its smallest size and may be cut off.',
+    'Travel period has broken size settings in the template, so it was not resized.',
+    'Field “route” is too long for its space, so it is shown at its smallest size (10 px) and may be cut off.',
+    'Headline could not be fitted to its space.',
+  ]);
+  assert.ok(lines.every((l) => l.kind === 'fit'));
+  assert.deepEqual(lines.map((l) => l.field), ['headline', 'priceText', 'cta', 'travelPeriod', 'route', 'headline']);
+  const mixed = texts(Demo.describeProblems(realProblems('broken').slice(0, 1), [{ field: 'headline', reason: 'overflow', size: 14 }], true));
+  assert.deepEqual(mixed, [BROKEN_LINES[0], IMAGE_LINE, 'Headline is too long for its space, so it is shown at its smallest size (14 px) and may be cut off.'], 'order: feed, image, fit');
+});
+
+test('Demo.describeProblems: values are shortened and tidied for display only', () => {
+  const { Demo } = load();
+  assert.equal(Demo.PROBLEM_VALUE_MAX, 40);
+  const long = 'x'.repeat(100);
+  const problems = [{ field: 'headline', reason: 'invalid', value: long, used: 'A\n\n  b\tc' }];
+  assert.equal(Demo.describeProblems(problems, [], false)[0].text, `Headline “${'x'.repeat(39)}…” could not be used, so “A b c” is used instead.`);
+  assert.equal(problems[0].value, long, 'the input is not changed');
+  const exactly = 'y'.repeat(40);
+  assert.equal(Demo.describeProblems([{ field: 'cta', reason: 'invalid', value: exactly, used: '' }], [], false)[0].text, `Button text “${exactly}” could not be used, so it is left out.`, '40 characters are kept whole');
+  const emoji = 'a'.repeat(38) + '😀😀';
+  const cut = Demo.describeProblems([{ field: 'cta', reason: 'invalid', value: emoji, used: '' }], [], false)[0].text;
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(cut) && !/(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(cut), 'a surrogate pair is never split');
+  const odd = [
+    { field: 'badge', reason: 'invalid', value: 5, used: '' },
+    { field: 'badge', reason: 'invalid', value: true, used: '' },
+    { field: 'badge', reason: 'invalid', value: { a: 1 }, used: '' },
+    { field: 'badge', reason: 'invalid', value: [1, 2], used: '' },
+    { field: 'badge', reason: 'invalid', value: '   ', used: '' },
+    { field: 'badge', reason: 'invalid', value: NaN, used: '' },
+    { field: 'headline', reason: 'invalid', value: 'x', used: 7 },
+    { field: 'headline', reason: 'invalid', value: 'x', used: { toString() { throw new Error('boom'); } } },
+  ];
+  assert.deepEqual(texts(Demo.describeProblems(odd, [], false)), [
+    'Badge “5” could not be used, so no badge is shown.',
+    'Badge “true” could not be used, so no badge is shown.',
+    'Badge could not be used, so no badge is shown.',
+    'Badge could not be used, so no badge is shown.',
+    'Badge could not be used, so no badge is shown.',
+    'Badge could not be used, so no badge is shown.',
+    'Headline “x” could not be used, so “7” is used instead.',
+    'Headline “x” could not be used, so it is left out.',
+  ]);
+  const markup = texts(Demo.describeProblems([{ field: 'headline', reason: 'invalid', value: '<b>&amp;</b>', used: '' }], [], false));
+  assert.deepEqual(markup, ['Headline “<b>&amp;</b>” could not be used, so it is left out.'], 'nothing is escaped: the page renders with textContent');
+});
+
+test('Demo.describeProblems: malformed and hostile input never throws and always gives lines of text', () => {
+  const { Demo } = load();
+  const revocable = Proxy.revocable([], {});
+  revocable.revoke();
+  const throwingList = new Proxy([{ field: 'headline', reason: 'empty' }], { get(t, k) { if (k === '0') { throw new Error('boom'); } return t[k]; } });
+  const inputs = [
+    undefined, null, 0, 'headline', {}, { length: 2, 0: {} }, [null, undefined, 1, 'x', [], () => 1],
+    [{ get field() { throw new Error('boom'); }, reason: 'empty' }],
+    [{ field: '__proto__', reason: 'constructor' }, { field: 'constructor', reason: 'toString' }, { field: 'hasOwnProperty', reason: 'empty' }],
+    [{ field: 7, reason: 'empty' }, { field: '', reason: 'empty' }, { field: 'headline' }, { reason: 'invalid', value: 'v' }],
+    throwingList, revocable.proxy, new Array(3),
+  ];
+  for (const offer of inputs) {
+    for (const fit of inputs) {
+      let lines;
+      assert.doesNotThrow(() => { lines = Demo.describeProblems(offer, fit, true); });
+      assert.ok(Array.isArray(lines) && lines.length >= 1);
+      for (const line of lines) {
+        assert.ok(['feed', 'fit', 'image', 'ok'].includes(line.kind));
+        assert.equal(typeof line.text, 'string');
+        assert.ok(line.text.length > 0 && line.text.length < 400);
+        assert.ok(line.field === null || typeof line.field === 'string');
+      }
+    }
+  }
+  assert.deepEqual(texts(Demo.describeProblems([{ field: '__proto__', reason: 'empty', used: '' }, { field: 7, reason: 'empty', used: '' }, { field: '', reason: 'empty' }, { reason: 'mystery', value: 'v' }], [], false)), [
+    'Field “__proto__” was blank, so it is left out.',
+    'A field was blank, so it is left out.',
+    'A field was blank, so it is left out.',
+    'A field “v” could not be used, so it is left out.',
+  ], 'unknown fields are named as given, never looked up on an object; unknown reasons read as "could not be used"');
+  assert.deepEqual(texts(Demo.describeProblems([null, 'x', 3], [undefined], false)), [NO_PROBLEMS], 'entries that are not objects are skipped');
+});
+
+test('Demo.describeProblems is pure: reads only its arguments, does not change them, works across realms', () => {
+  const { Demo } = loadTrapped();
+  const problems = realProblems('broken');
+  const before = JSON.stringify(problems);
+  const fit = [{ field: 'headline', reason: 'overflow', size: 14 }];
+  const a = Demo.describeProblems(problems, fit, true);
+  assert.equal(JSON.stringify(problems), before);
+  assert.deepEqual(fit, [{ field: 'headline', reason: 'overflow', size: 14 }]);
+  const b = Demo.describeProblems(problems, fit, true);
+  assert.notEqual(a, b, 'a new array each call');
+  assert.notEqual(a[0], b[0], 'new line objects each call');
+  const otherRealm = vm.runInNewContext('[{ field: "headline", reason: "empty", value: "", used: "Low fares across Europe" }]');
+  assert.deepEqual(texts(Demo.describeProblems(otherRealm, vm.runInNewContext('[]'), false)), [BROKEN_LINES[0]], 'arrays from the iframe\'s realm count');
+});
+
+test('Demo.PROBLEM_FIELDS: a label for every offer key the validator can report, in offer order', () => {
+  const { Demo } = load();
+  const keys = plain(Demo.PROBLEM_FIELDS).map((f) => f.key);
+  assert.deepEqual(keys, ['originCity', 'destinationCity', 'headline', 'priceText', 'travelPeriod', 'cta', 'imageUrl', 'backgroundColor', 'exitUrl', 'badge']);
+  for (const entry of Demo.PROBLEM_FIELDS) {
+    assert.equal(typeof entry.label, 'string');
+    assert.ok(entry.label.length > 0);
+    assert.equal(typeof entry.dropped, 'string', `${entry.key}: what the banner does when it leaves the value out`);
+  }
+  const validator = read(path.join(ROOT, 'src', 'shared', 'validate.js'));
+  for (const key of keys) {
+    assert.ok(validator.includes(`'${key}'`) || validator.includes(`.${key}`), `${key} is a key validate.js knows`);
+  }
+});
+
+test('Demo.readProblems: null until the banner is revealed, then its report', () => {
+  const { Demo } = loadTrapped();
+  const problems = realProblems('broken');
+  const notReady = [
+    null,
+    undefined,
+    {},
+    { Banner: {} },
+    { Banner: { offerProblems: undefined }, document: { getElementById: () => bannerRoot('banner is-ready') } },
+    { Banner: { offerProblems: problems } }, // no document
+    { Banner: { offerProblems: problems }, document: { getElementById: () => null } }, // about:blank
+    { Banner: { offerProblems: problems }, document: { getElementById: () => bannerRoot('banner') } }, // bound, image still loading
+    { Banner: { offerProblems: problems }, document: { getElementById: () => bannerRoot('banner no-image') } },
+    { Banner: { offerProblems: problems }, document: { getElementById: () => bannerRoot(null) } },
+    { Banner: { offerProblems: problems }, document: { getElementById: () => bannerRoot('banner not-is-ready') } },
+    { Banner: { offerProblems: problems }, get document() { throw new Error('SecurityError'); } },
+    { Banner: { offerProblems: problems }, document: { getElementById() { throw new Error('boom'); } } },
+    crossOriginWindow(),
+  ];
+  for (const win of notReady) {
+    assert.equal(Demo.readProblems(win), null);
+  }
+  const broken = doneWindow('broken');
+  const r = Demo.readProblems(broken);
+  assert.deepEqual(Object.keys(r), ['offerProblems', 'fitProblems', 'imageFailed']);
+  assert.equal(r.offerProblems, broken.Banner.offerProblems, 'the banner\'s own arrays');
+  assert.equal(r.fitProblems, broken.Banner.fitProblems);
+  assert.equal(r.imageFailed, true);
+  assert.equal(Demo.readProblems(doneWindow('en')).imageFailed, false);
+  assert.equal(Demo.readProblems(doneWindow('en', { classes: '  is-ready\tbanner ' })).imageFailed, false, 'class tokens in any order and spacing');
+  assert.equal(Demo.readProblems(doneWindow('en', { classes: 'no-image banner is-ready' })).imageFailed, true);
+  for (const fit of [undefined, null, 'x', {}]) {
+    const win = doneWindow('en');
+    win.Banner.fitProblems = fit;
+    assert.deepEqual(plain(Demo.readProblems(win).fitProblems), [], `fitProblems ${String(fit)} reads as []`);
+  }
+  const otherRealm = vm.runInNewContext('({ Banner: { offerProblems: [], fitProblems: [] }, document: { getElementById: function () { return { getAttribute: function () { return "banner is-ready"; } }; } } })');
+  assert.deepEqual(plain(Demo.readProblems(otherRealm)), { offerProblems: [], fitProblems: [], imageFailed: false });
+});
+
+test('demo/index.html: the problem list is a hidden, labelled section between the banner and the feed table', () => {
+  const html = read(HTML_FILE);
+  const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
+  const sections = [...main.matchAll(/<section\b([^>]*)>([\s\S]*?)<\/section>/g)];
+  assert.equal(sections.length, 4, 'controls, stage, problems, feed row');
+  const section = sections[2];
+  const a = Object.fromEntries(htmlAttrs(section[1]));
+  assert.equal(a.id, 'problems');
+  assert.equal(a.class, 'problems');
+  assert.equal(a['aria-labelledby'], 'problems-heading');
+  assert.ok('hidden' in a, 'hidden until the script shows it');
+  assert.ok(main.indexOf('<iframe') < main.indexOf('id="problems"') && main.indexOf('id="problems"') < main.indexOf('id="feed-row"'));
+  const inner = section[2];
+  assert.match(inner, /^\s*<h2 id="problems-heading">What the banner fixed<\/h2>\s*<p class="problems-note">[^<]+<\/p>\s*<ul id="problems-list" class="problems-list" aria-live="polite"><\/ul>\s*$/);
+  const note = /<p class="problems-note">([^<]+)<\/p>/.exec(inner)[1];
+  assert.ok(note.length <= 160, 'one short sentence or two');
+  assert.match(note, /console/, 'says where these notes go in a live campaign');
+  assert.doesNotMatch(html, /Broken row/, 'the toggle label comes from the script');
+});
+
+test('demo/index.html: the broken-row toggle has its own labelled group after the location switch', () => {
+  const html = read(HTML_FILE);
+  const controls = /<section id="demo-controls"[^>]*>([\s\S]*?)<\/section>/.exec(html)[1];
+  assert.match(controls, /<fieldset class="switch">\s*<legend>Feed<\/legend>\s*<div id="row-switch" class="switch-buttons"><\/div>\s*<\/fieldset>/);
+  assert.ok(controls.indexOf('id="location-switch"') < controls.indexOf('id="row-switch"'));
+  assert.ok(controls.indexOf('id="row-switch"') < controls.indexOf('id="size-switch"'));
+});
+
+test('demo/demo.css: the problem list has its own rules', () => {
+  const css = read(STYLE_FILE);
+  for (const selector of [/\.problems\s*\{/, /\.problems-note\s*\{/, /\.problems-list\s*\{/, /\.problem\.is-ok\s*\{/, /\.problem-wait\s*\{/]) {
+    assert.match(css, selector);
+  }
+});
+
+test('controller: a Broken row toggle in #row-switch turns the broken row on and off', () => {
+  const page = start('');
+  const toggles = buttons(page, 'row-switch');
+  assert.equal(toggles.length, 1);
+  const toggle = toggles[0];
+  assert.equal(page.Demo.BROKEN_LABEL, 'Broken row');
+  assert.equal(toggle.textContent, 'Broken row');
+  assert.equal(toggle.getAttribute('type'), 'button');
+  assert.equal(toggle.getAttribute('class'), 'switch-button');
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  toggle.click();
+  assert.deepEqual(plain(page.controller.getState()), state({ broken: true }));
+  assertFrame(page, '300x250/?row=broken', 300, 250);
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(pressedMap(page, 'location-switch'), ALL_FALSE_LOCATIONS, 'no city is pressed while the broken row shows');
+  assert.equal(pressedMap(page, 'size-switch')['300x250'], 'true');
+  assert.equal(page.history.calls.at(-1).url, '/?broken=1');
+  assert.equal(status(page), 'Showing broken row, 300x250');
+  button(page, 'size-switch', '728x90').click();
+  assertFrame(page, '728x90/?row=broken', 728, 90);
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true', 'a size click keeps the broken row');
+  assert.equal(page.history.calls.at(-1).url, '/?size=728x90&broken=1');
+  toggle.click();
+  assert.deepEqual(plain(page.controller.getState()), state({ size: '728x90' }), 'off again: back to the city it was on');
+  assertFrame(page, '728x90/?row=en', 728, 90);
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  assert.equal(pressedMap(page, 'location-switch').London, 'true');
+  assert.equal(page.history.calls.at(-1).url, '/?size=728x90');
+  assert.deepEqual(page.loads, ['300x250/?row=broken', '728x90/?row=broken', '728x90/?row=en'], 'one load per click');
+});
+
+test('controller: a city click clears the broken row; a page opened with ?broken=1 shows the toggle pressed', () => {
+  const page = start('?loc=budapest&broken=1');
+  const toggle = buttons(page, 'row-switch')[0];
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(pressedMap(page, 'location-switch'), ALL_FALSE_LOCATIONS);
+  assert.deepEqual(page.loads, ['300x250/?row=broken']);
+  button(page, 'location-switch', 'Budapest').click();
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  assert.equal(pressedMap(page, 'location-switch').Budapest, 'true');
+  assertFrame(page, '300x250/?row=hu', 300, 250);
+  assert.equal(page.history.calls.at(-1).url, '/?loc=budapest');
+  page.controller.setState({ broken: true });
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true', 'setState updates the toggle too');
+});
+
+test('controller: the broken row in every size is reachable in at most two clicks', () => {
+  for (const size of SIZES) {
+    const page = start('');
+    let clicks = 0;
+    for (const target of [buttons(page, 'row-switch')[0], button(page, 'size-switch', size)]) {
+      if (target.getAttribute('aria-pressed') !== 'true') {
+        target.click();
+        clicks += 1;
+      }
+    }
+    assert.ok(clicks <= 2);
+    assert.deepEqual(plain(page.controller.getState()), state({ size, broken: true }));
+    const dims = page.Demo.sizeDimensions(size);
+    assertFrame(page, `${size}/?row=broken`, dims.width, dims.height);
+  }
+});
+
+test('controller: a page without #row-switch throws a TypeError naming it', () => {
+  const { Demo } = load();
+  const page = fakePage();
+  const el = page.doc.getElementById('row-switch');
+  el.parentNode.removeChild(el);
+  assert.throws(
+    () => Demo.createController({ document: page.doc, history: page.history, location: page.location, sizes: SIZES }),
+    (err) => err.name === 'TypeError' && err.message.includes('row-switch'),
+  );
+});
+
+test('Demo.createProblemList: shows the section with a waiting line, returns { watch }', () => {
+  const { Demo } = load();
+  const page = fakePage();
+  const timers = fakeTimers();
+  const list = Demo.createProblemList({ document: page.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  assert.deepEqual(Object.keys(list), ['watch']);
+  assert.equal(page.doc.getElementById('problems').hidden, false);
+  assert.deepEqual(problemView(page), { texts: [PROBLEMS_WAIT], tags: ['LI'], classes: ['problem-wait'] });
+  assert.equal(timers.pending(), 0, 'no polling before watch');
+  for (const id of ['problems', 'problems-list']) {
+    const { Demo: D } = load();
+    const p = fakePage();
+    const el = p.doc.getElementById(id);
+    el.parentNode.removeChild(el);
+    assert.throws(
+      () => D.createProblemList({ document: p.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout }),
+      (err) => err.name === 'TypeError' && err.message.includes(id),
+      id,
+    );
+  }
+});
+
+test('problem list: waits until the banner is revealed, then lists what the broken row needed', () => {
+  const page = startWithProblems('?broken=1');
+  const frame = frameOf(page);
+  const done = doneWindow('broken');
+  const content = done.dynamicContent;
+  const stages = [
+    null,
+    {},
+    { Banner: {} },
+    { Banner: {}, dynamicContent: content },
+    { Banner: { offerProblems: done.Banner.offerProblems, fitProblems: [] }, dynamicContent: content, document: { getElementById: () => bannerRoot('banner') } },
+  ];
+  for (const win of stages) {
+    frame.win = win;
+    page.timers.advance(page.Demo.FEED_POLL_MS);
+    assert.deepEqual(problemView(page).texts, [PROBLEMS_WAIT]);
+  }
+  assert.equal(tableView(page).cells[3], '#N/A', 'the feed table already shows the raw row while the image is still loading');
+  frame.win = done;
+  page.timers.advance(page.Demo.FEED_POLL_MS);
+  assert.deepEqual(problemView(page), {
+    texts: BROKEN_LINES.concat([IMAGE_LINE]),
+    tags: ['LI', 'LI', 'LI', 'LI', 'LI', 'LI'],
+    classes: ['problem is-feed', 'problem is-feed', 'problem is-feed', 'problem is-feed', 'problem is-feed', 'problem is-image'],
+  });
+  const cells = tableView(page).cells;
+  assert.deepEqual([cells[2], cells[3], cells[5], cells[7], cells[8]], ['(empty)', '#N/A', '(spaces only)', '#0B3D5', '(empty)'], 'the table keeps the raw broken values');
+  assert.equal(page.timers.pending(), 0, 'both watchers stop once done');
+});
+
+test('problem list: switching back to a city clears the list and shows the clean line', () => {
+  const page = startWithProblems('');
+  frameOf(page).win = doneWindow('en');
+  page.timers.advance(250);
+  assert.deepEqual(problemView(page), { texts: [NO_PROBLEMS], tags: ['LI'], classes: ['problem is-ok'] });
+  const toggle = buttons(page, 'row-switch')[0];
+  toggle.click();
+  assert.deepEqual(problemView(page).texts, [PROBLEMS_WAIT], 'the old list is gone at once');
+  frameOf(page).win = doneWindow('broken');
+  page.timers.advance(250);
+  assert.equal(problemView(page).texts.length, 6);
+  button(page, 'location-switch', 'Berlin').click();
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(problemView(page).texts, [PROBLEMS_WAIT]);
+  frameOf(page).win = doneWindow('de');
+  page.timers.advance(250);
+  assert.deepEqual(problemView(page).texts, [NO_PROBLEMS]);
+  assert.equal(tableView(page).cells[0], 'Berlin');
+  assert.equal(page.frames.length, 3);
+});
+
+test('problem list: a report for an older iframe never overwrites a newer one, and watch works detached', () => {
+  const page = startWithProblems('');
+  const london = frameOf(page);
+  buttons(page, 'row-switch')[0].click();
+  const broken = frameOf(page);
+  london.win = doneWindow('en');
+  page.timers.advance(250);
+  assert.deepEqual(problemView(page).texts, [PROBLEMS_WAIT], 'the old frame is not read any more');
+  broken.win = doneWindow('broken');
+  page.timers.advance(250);
+  assert.equal(problemView(page).texts[0], BROKEN_LINES[0]);
+
+  const { Demo } = load();
+  const other = fakePage();
+  const timers = fakeTimers();
+  const watch = Demo.createProblemList({ document: other.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout }).watch;
+  const a = other.doc.createElement('iframe');
+  const b = other.doc.createElement('iframe');
+  other.doc.body.appendChild(a);
+  other.doc.body.appendChild(b);
+  watch(a);
+  watch(b);
+  a.win = doneWindow('broken');
+  timers.advance(5000);
+  assert.deepEqual(problemView(other).texts, [PROBLEMS_WAIT], 'a is stale');
+  b.win = doneWindow('hu');
+  timers.advance(250);
+  assert.deepEqual(problemView(other).texts, [NO_PROBLEMS]);
+  watch(a);
+  assert.equal(problemView(other).texts.length, 6, 'a frame that is already done is shown at once');
+  assert.equal(timers.pending(), 0);
+});
+
+test('problem list: gives up after FEED_TIMEOUT_MS; a replay in place keeps the list', () => {
+  const page = startWithProblems('');
+  frameOf(page).win = crossOriginWindow();
+  page.timers.advance(14999);
+  assert.deepEqual(problemView(page).texts, [PROBLEMS_WAIT]);
+  page.timers.advance(1);
+  assert.deepEqual(problemView(page), { texts: [PROBLEMS_TIMEOUT], tags: ['LI'], classes: ['problem-wait'] });
+  assert.equal(page.timers.pending(), 0);
+  button(page, 'location-switch', 'Budapest').click();
+  frameOf(page).win = doneWindow('hu');
+  page.timers.advance(250);
+  assert.deepEqual(problemView(page).texts, [NO_PROBLEMS]);
+  page.controller.replay();
+  assert.deepEqual(problemView(page).texts, [NO_PROBLEMS], 'Banner.replay keeps the iframe: the list stays');
+  assert.equal(page.frames.length, 2);
+});
+
+test('problem list: reads only its env, never window, document, timers or Banner globals', () => {
+  const context = loadTrappedWithHistory();
+  for (const name of ['setTimeout', 'clearTimeout', 'dynamicContent']) {
+    Object.defineProperty(context, name, {
+      get() {
+        throw new Error(`read the page global ${name}`);
+      },
+    });
+  }
+  const page = fakePage(`${PAGE_URL}?broken=1`);
+  const timers = fakeTimers();
+  const list = context.Demo.createProblemList({ document: page.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  context.Demo.createController({ document: page.doc, history: page.history, location: page.location, sizes: SIZES, onFrame: list.watch });
+  frameOf(page).win = doneWindow('broken');
+  timers.advance(250);
+  assert.equal(problemView(page).texts.length, 6);
+});
+
+test('Demo.start: wires the problem list and the feed table to the controller, and the toggle works end to end', () => {
+  const page = fakePage(PAGE_URL);
+  const timers = fakeTimers();
+  const { manifestSource } = require(path.join(ROOT, 'build', 'build.js'));
+  const context = vm.createContext({ document: page.doc, history: page.history, location: page.location, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  vm.runInContext(manifestSource(SIZES), context);
+  vm.runInContext(read(SCRIPT_FILE), context, { filename: SCRIPT_FILE });
+  assert.equal(page.doc.getElementById('problems').hidden, false);
+  frameOf(page).win = doneWindow('en');
+  timers.advance(250);
+  assert.deepEqual(problemView(page).texts, [NO_PROBLEMS]);
+  assert.equal(tableView(page).cells[0], 'London');
+  buttons(page, 'row-switch')[0].click();
+  assert.deepEqual(problemView(page).texts, [PROBLEMS_WAIT]);
+  frameOf(page).win = doneWindow('broken');
+  timers.advance(250);
+  assert.deepEqual(problemView(page).texts, BROKEN_LINES.concat([IMAGE_LINE]));
+  assert.equal(tableView(page).cells[3], '#N/A');
+  button(page, 'location-switch', 'London').click();
+  frameOf(page).win = doneWindow('en');
+  timers.advance(250);
+  assert.deepEqual(problemView(page).texts, [NO_PROBLEMS]);
+  assert.equal(page.history.calls.at(-1).url, '/');
   assert.deepEqual(Object.keys(context).sort(), ['Demo', 'DemoManifest', 'clearTimeout', 'document', 'history', 'location', 'setTimeout']);
 });

@@ -64,7 +64,7 @@ Done when:
 Depends on: 3.
 
 ## 5. Broken row and problems
-Status: todo
+Status: done
 
 A "broken row" option loads the deliberately broken feed row, and a short plain-language list beside the banner says what the validator and the text fitter changed.
 

@@ -194,3 +194,48 @@ body {
 .feed-wait {
   color: var(--muted);
 }
+
+.problems {
+  margin-top: 16px;
+  padding: 12px 16px;
+  background: var(--stage);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.problems h2 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+  line-height: 1.3;
+}
+
+.problems-note {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.problems-list {
+  margin: 0;
+  padding-left: 1.25em;
+  font-size: 0.875rem;
+}
+
+.problem {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+
+.problem.is-ok,
+.problem-wait {
+  margin-left: -1.25em;
+  list-style: none;
+}
+
+.problem.is-ok {
+  color: #1e6b3a;
+}
+
+.problem-wait {
+  color: var(--muted);
+}
