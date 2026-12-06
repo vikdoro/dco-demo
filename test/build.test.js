@@ -12,6 +12,7 @@ const ROOT = path.join(__dirname, '..');
 const BUILD_FILE = path.join(ROOT, 'build', 'build.js');
 const SIZE = '300x250';
 const ENABLER_URL = 'https://s0.2mdn.net/ads/studio/Enabler.js';
+const GSAP_URL = 'https://s0.2mdn.net/ads/studio/cached_libs/gsap_3.14.2_min.js';
 
 function load() {
   return require(BUILD_FILE);
@@ -302,7 +303,7 @@ test('reference checker: catches missing, escaping, absolute and external refere
   write(dir, 'ok.js', '');
   write(dir, 'images/a.svg', '');
   write(path.dirname(dir), 'outside.js', '');
-  const good = [ENABLER_URL, 'https://s0.2mdn.net/ads/studio/cached_libs/gsap_3.12.5_min.js', 'ok.js', './ok.js', 'images/a.svg', 'images/../ok.js', '#x', 'data:image/png;base64,AA=='];
+  const good = [ENABLER_URL, GSAP_URL, 'ok.js', './ok.js', 'images/a.svg', 'images/../ok.js', '#x', 'data:image/png;base64,AA=='];
   assert.deepEqual(referenceProblems(dir, good, 'index.html'), []);
   assert.deepEqual(referenceProblems(dir, ['../ok.js'], 'images/x.css'), []);
   const bad = ['missing.js', '../outside.js', '/ok.js', '//cdn.example.com/x.js', 'https://example.com/x.js', 'http://s0.2mdn.net/x.js', 'https://s0.2mdn.net/x.css', 'images', '', '../../x.svg'];
@@ -363,6 +364,7 @@ test('real build: every reference stays inside dist/300x250 (Google-hosted scrip
   assert.deepEqual(bannerProblems(dir), []);
   const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
   assert.ok(htmlRefs(html).includes(ENABLER_URL), 'the Enabler is still loaded');
+  assert.ok(htmlRefs(html).includes(GSAP_URL), 'Google-hosted GSAP is loaded');
   assert.ok(htmlRefs(html).length >= 7, 'scripts and stylesheets were found by the checker');
 });
 

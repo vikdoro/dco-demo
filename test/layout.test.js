@@ -13,8 +13,11 @@ const INDEX_FILE = path.join(SIZE_DIR, 'index.html');
 const SHARED_CSS = path.join(SHARED, 'banner.css');
 const SIZE_CSS = path.join(SIZE_DIR, 'size.css');
 const ENABLER_URL = 'https://s0.2mdn.net/ads/studio/Enabler.js';
+// Google-hosted GSAP, confirmed 200 with `gsap.version === '3.14.2'` on 2026-12-06.
+const GSAP_URL = 'https://s0.2mdn.net/ads/studio/cached_libs/gsap_3.14.2_min.js';
+const EXTERNAL = [ENABLER_URL, GSAP_URL];
 
-const SCRIPTS = [ENABLER_URL, 'feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'main.js'];
+const SCRIPTS = [ENABLER_URL, GSAP_URL, 'feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
 const STYLESHEETS = ['banner.css', 'size.css'];
 const OFFER_KEYS = [
   'originCity',
@@ -72,7 +75,7 @@ test('index.html is an HTML5 document with a utf-8 charset', () => {
   assert.match(html, /<title>[^<]+<\/title>/i);
 });
 
-test('scripts load in order: Google-hosted Enabler, then the shared banner scripts', () => {
+test('scripts load in order: Google-hosted Enabler and GSAP, then the shared banner scripts', () => {
   const html = read(INDEX_FILE);
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
   assert.deepEqual(
@@ -94,10 +97,10 @@ test('stylesheets: shared banner.css, then this size\'s size.css', () => {
   assert.doesNotMatch(html, /<style\b/i, 'no inline <style> block');
 });
 
-test('the only external URL is the Enabler, and no path leaves the banner folder', () => {
+test('the only external URLs are the Google-hosted Enabler and GSAP, and no path leaves the banner folder', () => {
   const html = read(INDEX_FILE);
   const external = [...html.matchAll(/(?:https?:)?\/\/[^\s"'<>)]+/gi)].map((m) => m[0]);
-  assert.deepEqual([...new Set(external)], [ENABLER_URL]);
+  assert.deepEqual([...new Set(external)], EXTERNAL);
   assert.doesNotMatch(html, /\.\.\//, 'no ../ paths');
 });
 
@@ -105,8 +108,8 @@ test('every local src and href resolves in the size folder or src/shared/', () =
   const html = read(INDEX_FILE);
   const refs = tags(html)
     .flatMap((t) => [t.attrs.src, t.attrs.href])
-    .filter((ref) => ref !== undefined && ref !== ENABLER_URL);
-  assert.ok(refs.length >= SCRIPTS.length - 1 + STYLESHEETS.length);
+    .filter((ref) => ref !== undefined && !EXTERNAL.includes(ref));
+  assert.ok(refs.length >= SCRIPTS.length - EXTERNAL.length + STYLESHEETS.length);
   for (const ref of refs) {
     assert.ok(resolveLocal(ref), `${ref} resolves to a file`);
   }
@@ -207,4 +210,15 @@ test('stylesheets load no fonts, imports or external resources', () => {
     assert.doesNotMatch(css, /@import/i, `${path.basename(file)}: no @import`);
     assert.doesNotMatch(css, /url\(/i, `${path.basename(file)}: no url()`);
   }
+});
+
+test('stylesheets never hide an element by opacity: GSAP from tweens start from the CSS end frame', () => {
+  for (const file of [SHARED_CSS, SIZE_CSS]) {
+    const css = read(file);
+    assert.doesNotMatch(css, /opacity\s*:\s*0(?![.\d])/, `${path.basename(file)}: no opacity: 0`);
+    assert.doesNotMatch(css, /\.(route|logo|headline|price|period|cta)\b[^{]*\{[^}]*display\s*:\s*none/, `${path.basename(file)}: text elements are not display: none`);
+  }
+  const css = read(SHARED_CSS);
+  const hidden = [...css.matchAll(/([^{}]+)\{[^}]*visibility\s*:\s*hidden/g)].map((m) => m[1].trim());
+  assert.deepEqual(hidden, ['.banner'], 'only the banner itself waits for is-ready');
 });

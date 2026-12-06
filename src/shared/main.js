@@ -13,6 +13,7 @@ var Banner = Banner || {};
         root.classList.add('no-image');
       }
       root.classList.add('is-ready');
+      Banner.animate(root);
     });
   });
 })();

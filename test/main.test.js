@@ -10,8 +10,8 @@ const ROOT = path.join(__dirname, '..');
 const SHARED = path.join(ROOT, 'src', 'shared');
 const INDEX_FILE = path.join(ROOT, 'src', 'sizes', '300x250', 'index.html');
 const MAIN_FILE = path.join(SHARED, 'main.js');
-const SCRIPTS = ['feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'main.js'];
-const BROWSER_GLOBALS = ['document', 'studio', 'Enabler', 'Image', 'setTimeout', 'clearTimeout'];
+const SCRIPTS = ['feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
+const BROWSER_GLOBALS = ['document', 'studio', 'Enabler', 'Image', 'setTimeout', 'clearTimeout', 'gsap'];
 
 const EVENTS = {
   INIT: 'test:studio-init',
@@ -27,6 +27,7 @@ function el(tag, attrs) {
     textContent: '',
     style: {},
     children: [],
+    descendants: [],
     classes: [],
     classAdds: 0,
     listeners: [],
@@ -51,6 +52,11 @@ function el(tag, attrs) {
     },
     removeAttribute(name) {
       delete this.attrs[name];
+    },
+    querySelector(selector) {
+      const m = String(selector).match(/^\.([a-z][a-z0-9-]*)$/);
+      if (!m) throw new Error('fake querySelector does not support "' + selector + '"');
+      return this.descendants.find((d) => (d.attrs.class || '').split(/\s+/).includes(m[1])) || null;
     },
     querySelectorAll(selector) {
       const names = String(selector)
@@ -93,23 +99,28 @@ function parseAttrs(text) {
   return attrs;
 }
 
-// Builds a fake DOM from the real 300x250 markup: the #banner root, and as its
-// (flattened) descendants every later tag with a data-text/src/bg binding.
+// Builds a fake DOM from the real 300x250 markup: the #banner root, as its
+// (flattened) children every later tag with a data-text/src/bg binding, and as its
+// descendants every later tag (for querySelector('.class')).
 function fakeDocumentFromIndex() {
   const html = fs.readFileSync(INDEX_FILE, 'utf8');
   let root = null;
   const bound = [];
+  const descendants = [];
   for (const m of html.matchAll(/<([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g)) {
     const attrs = parseAttrs(m[2]);
     if (attrs.id === 'banner') {
       assert.equal(root, null, 'only one #banner');
       root = el(m[1], attrs);
-    } else if (root && ('data-text' in attrs || 'data-src' in attrs || 'data-bg' in attrs)) {
-      bound.push(el(m[1], attrs));
+    } else if (root) {
+      const node = el(m[1], attrs);
+      descendants.push(node);
+      if ('data-text' in attrs || 'data-src' in attrs || 'data-bg' in attrs) bound.push(node);
     }
   }
   assert.ok(root, 'index.html has an element with id="banner"');
   root.children = bound;
+  root.descendants = descendants;
   const lookups = [];
   const document = {
     getElementById(id) {
@@ -211,6 +222,32 @@ function fakeTimers() {
   return { setTimeout, clearTimeout, tick, pending, set };
 }
 
+// A fake of the real GSAP global (checked against 3.14.2): gsap.timeline() returns a
+// Timeline whose methods live on the prototype and need it as `this`. Each
+// timeline() call records whether #banner was already revealed at that moment.
+function fakeGsap(root) {
+  const timelines = [];
+  function Timeline() {
+    this.calls = [];
+  }
+  for (const name of ['from', 'addLabel', 'restart', 'progress', 'kill']) {
+    Timeline.prototype[name] = function () {
+      if (!(this instanceof Timeline)) throw new TypeError('Illegal invocation: Timeline.' + name);
+      this.calls.push([name, ...arguments]);
+      return this;
+    };
+  }
+  const gsap = {
+    timeline() {
+      const tl = new Timeline();
+      tl.classesAtCreate = root.classes.slice();
+      timelines.push(tl);
+      return tl;
+    },
+  };
+  return { gsap, timelines };
+}
+
 function feedRow() {
   const context = vm.createContext({ Enabler: { setDevDynamicContent() {} } });
   const file = path.join(SHARED, 'feed.js');
@@ -219,10 +256,12 @@ function feedRow() {
 }
 
 // Loads every shared banner script, in page order, into one context.
-function loadBanner(initial) {
+// options.gsap: false leaves the gsap global undefined (GSAP failed to load).
+function loadBanner(initial, options = {}) {
   const dom = fakeDocumentFromIndex();
   const images = fakeImages();
   const timers = fakeTimers();
+  const g = fakeGsap(dom.root);
   const context = vm.createContext({
     document: dom.document,
     studio: { events: { StudioEvent: { ...EVENTS } } },
@@ -230,13 +269,14 @@ function loadBanner(initial) {
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
   });
+  if (options.gsap !== false) context.gsap = g.gsap;
   const fake = fakeEnabler(context, initial);
   context.Enabler = fake.Enabler;
   for (const name of SCRIPTS) {
     const file = path.join(SHARED, name);
     vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
   }
-  return { ...dom, ...fake, context, images: images.instances, timers };
+  return { ...dom, ...fake, context, images: images.instances, timers, timelines: g.timelines };
 }
 
 // Fires an event on the single preload Image.
@@ -402,4 +442,56 @@ test('an image timeout reveals the fallback after 3000 ms; a late load changes n
   assert.deepEqual(b.root.log, ['addEventListener:click', 'classList.add:no-image', 'classList.add:is-ready']);
   fireImage(b, 'load');
   assert.deepEqual(b.root.log, ['addEventListener:click', 'classList.add:no-image', 'classList.add:is-ready']);
+});
+
+test('main.js starts the animation through Banner.animate and never names gsap', () => {
+  const source = fs.readFileSync(MAIN_FILE, 'utf8');
+  assert.match(source, /Banner\.animate\s*\(\s*root\s*\)/);
+  assert.doesNotMatch(source, /\bgsap\b|\bTweenMax\b|\bTimelineMax\b/, 'GSAP details stay in animate.js');
+});
+
+test('no timeline is built before startup completes or before the image settles', () => {
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: false });
+  assert.equal(b.timelines.length, 0, 'not before visibility');
+  const c = loadBanner();
+  startAll(c);
+  c.timers.tick(2999);
+  assert.equal(c.timelines.length, 0, 'not while the image is loading');
+});
+
+test('an image load reveals the banner, then builds one timeline from the real frames', () => {
+  const b = loadBanner();
+  startAll(b);
+  fireImage(b, 'load');
+  assert.equal(b.timelines.length, 1, 'one timeline');
+  const tl = b.timelines[0];
+  assert.deepEqual(tl.classesAtCreate, ['is-ready'], 'built after is-ready, without no-image');
+  const froms = tl.calls.filter((c) => c[0] === 'from');
+  assert.ok(froms.length >= 4, 'from tweens were added');
+  for (const c of froms) assert.ok(b.root.descendants.includes(c[1]), 'each target is an element under #banner');
+  const labels = tl.calls.filter((c) => c[0] === 'addLabel').map((c) => c[1]);
+  assert.deepEqual(labels, ['destination', 'offer', 'cta']);
+  b.timers.tick(10000);
+  fireImage(b, 'error');
+  assert.equal(b.timelines.length, 1, 'still one timeline');
+});
+
+test('the no-image fallback still animates, after no-image and is-ready', () => {
+  for (const settle of [(b) => fireImage(b, 'error'), (b) => b.timers.tick(3000)]) {
+    const b = loadBanner();
+    startAll(b);
+    settle(b);
+    assert.equal(b.timelines.length, 1);
+    assert.deepEqual(b.timelines[0].classesAtCreate, ['no-image', 'is-ready']);
+  }
+});
+
+test('if GSAP failed to load, the banner is still revealed in its static end frame, without errors', () => {
+  const b = loadBanner(undefined, { gsap: false });
+  startAll(b);
+  assert.doesNotThrow(() => fireImage(b, 'load'));
+  assert.equal(b.root.classList.contains('is-ready'), true);
+  assert.equal(b.timelines.length, 0);
+  assert.equal(b.context.Banner.replay(), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(b.context, 'gsap'), false, 'no gsap stand-in is defined');
 });

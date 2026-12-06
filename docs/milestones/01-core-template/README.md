@@ -83,7 +83,7 @@ Done when:
 Depends on: 5.
 
 ## 8. Three-frame animation
-Status: todo
+Status: done
 
 A GSAP timeline in three frames (destination and route, price and travel period, CTA end frame) that starts only after the preload finishes and runs under 15 seconds.
 
