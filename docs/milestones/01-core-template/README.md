@@ -28,7 +28,7 @@ Done when:
 Depends on: 1.
 
 ## 3. Enabler startup
-Status: todo
+Status: done
 
 A startup module that waits for Enabler init, then page load (polite loading), then visibility, and only then calls a start callback.
 
