@@ -1252,7 +1252,7 @@ test('controller: a page without one of its elements throws a TypeError naming t
 test('Demo.start: the page starts itself when demo.js loads in it, reading the globals then', () => {
   const page = fakePage(`${PAGE_URL}?loc=budapest`);
   const { manifestSource } = require(path.join(ROOT, 'build', 'build.js'));
-  const context = vm.createContext({ document: page.doc, history: page.history, location: page.location });
+  const context = vm.createContext({ document: page.doc, history: page.history, location: page.location, setTimeout() { return 1; }, clearTimeout() {} }); // timers: feature 4's feed table
   vm.runInContext(manifestSource(SIZES), context);
   vm.runInContext(read(SCRIPT_FILE), context, { filename: SCRIPT_FILE });
   assert.equal(page.doc.getElementById('demo-controls').hidden, false);
@@ -1283,8 +1283,578 @@ test('Demo.start: no auto-start without a document or without the controls, and 
 
 test('Demo.start: a missing manifest still starts the page with London 300x250 and no size buttons', () => {
   const page = fakePage();
-  const context = vm.createContext({ document: page.doc, history: page.history, location: page.location });
+  const context = vm.createContext({ document: page.doc, history: page.history, location: page.location, setTimeout() { return 1; }, clearTimeout() {} }); // timers: feature 4's feed table
   vm.runInContext(read(SCRIPT_FILE), context, { filename: SCRIPT_FILE });
   assert.deepEqual(buttons(page, 'size-switch'), []);
   assert.deepEqual(plain(context.Demo.controller.getState()), DEFAULT_STATE);
+});
+
+// --- feed row table (milestone 3, feature 4) --------------------------------------------------
+// Demo.rowTable(row) turns a feed row into the columns and cells of a one-row sheet table.
+// Demo.readFeedRow(win) reads row 0 of the banner's dynamicContent once the banner has bound it
+// (Banner.offerProblems is an array). Demo.createFeedTable(env) renders the table and, for each
+// banner iframe it is told to watch, polls with env.setTimeout until that banner is ready.
+// The controller tells it about every new iframe through env.onFrame. Rows come from the real
+// src/shared/feed.js (run with row.js and a fake Enabler), so the fakes have the real shapes:
+// plain objects, URL fields as { Url }, the selected row moved to index 0.
+
+const FEED_FIELDS = [
+  ['Origin_City', 'text'],
+  ['Destination_City', 'text'],
+  ['Headline', 'text'],
+  ['Price_Text', 'text'],
+  ['Travel_Period', 'text'],
+  ['CTA', 'text'],
+  ['Destination_Image', 'url'],
+  ['Background_Color', 'text'],
+  ['Exit_URL', 'url'],
+  ['Badge', 'text'],
+];
+const FIELD_NAMES = FEED_FIELDS.map(([field]) => field);
+const WAIT_TEXT = 'Waiting for the banner to read the feed…';
+const TIMEOUT_TEXT = 'The banner did not report its feed row.';
+const NO_ROW_TEXT = 'The banner has no feed row.';
+
+// The dynamicContent real Enabler serves for a banner opened with ?row=<key>: row.js and feed.js
+// run as the built banner runs them; the object passed to Enabler.setDevDynamicContent.
+function realContent(key) {
+  let content;
+  const context = vm.createContext({
+    Enabler: { setDevDynamicContent(dc) { content = dc; } },
+    location: { search: key === undefined ? '' : `?row=${key}` },
+  });
+  context.window = context;
+  for (const name of ['row.js', 'feed.js']) {
+    const file = path.join(ROOT, 'src', 'shared', name);
+    vm.runInContext(read(file), context, { filename: file });
+  }
+  return content;
+}
+
+function realRow(key) {
+  return realContent(key).Vela_Air_Offers[0];
+}
+
+// The banner window once main.js has run: Banner.offerProblems set, dynamicContent from Enabler.
+function readyWindow(content, problems = []) {
+  return {
+    Banner: { offerProblems: problems, replay() { return true; } },
+    dynamicContent: content,
+  };
+}
+
+// setTimeout/clearTimeout on a fake clock; advance(ms) runs every timer due by then, in order.
+function fakeTimers() {
+  const t = { now: 0, queue: [], nextId: 1, calls: [] };
+  t.setTimeout = function (fn, ms) {
+    t.calls.push(ms);
+    const id = t.nextId++;
+    t.queue.push({ id, fn, at: t.now + (Number(ms) || 0) });
+    return id;
+  };
+  t.clearTimeout = function (id) {
+    t.queue = t.queue.filter((x) => x.id !== id);
+  };
+  t.advance = function (ms) {
+    const end = t.now + ms;
+    for (;;) {
+      t.queue.sort((a, b) => a.at - b.at || a.id - b.id);
+      const next = t.queue[0];
+      if (!next || next.at > end) {
+        break;
+      }
+      t.queue.shift();
+      t.now = next.at;
+      next.fn();
+    }
+    t.now = end;
+  };
+  t.pending = () => t.queue.length;
+  return t;
+}
+
+// The page with the feed table wired to the controller, as Demo.start wires it.
+function startWithTable(search = '', options = {}) {
+  const context = options.trapped ? loadTrappedWithHistory() : load();
+  const page = fakePage(PAGE_URL + search);
+  const timers = fakeTimers();
+  const table = context.Demo.createFeedTable({ document: page.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const frames = [];
+  const controller = context.Demo.createController({
+    document: page.doc,
+    history: page.history,
+    location: page.location,
+    sizes: SIZES,
+    onFrame(frame) {
+      frames.push(frame);
+      table.watch(frame);
+    },
+  });
+  return { Demo: context.Demo, controller, table, timers, frames, ...page };
+}
+
+// What the table shows: header texts, body cell texts and classes, the body cells' colspans.
+function tableView(page) {
+  const head = page.doc.getElementById('feed-row-head').children;
+  const cells = page.doc.getElementById('feed-row-cells').children;
+  return {
+    head: head.map((c) => c.textContent),
+    headTags: head.map((c) => c.tagName),
+    scopes: head.map((c) => c.getAttribute('scope')),
+    cells: cells.map((c) => c.textContent),
+    cellTags: cells.map((c) => c.tagName),
+    classes: cells.map((c) => c.getAttribute('class')),
+    colspans: cells.map((c) => c.getAttribute('colspan')),
+  };
+}
+
+function cellsOf(Demo, row) {
+  return plain(Demo.rowTable(row)).cells;
+}
+
+function cellFor(Demo, row, field) {
+  return cellsOf(Demo, row).find((c) => c.field === field);
+}
+
+test('Demo.FEED_FIELDS: the plan\'s ten fields in sheet order with their kinds, and the feed name', () => {
+  const { Demo } = load();
+  assert.deepEqual(plain(Demo.FEED_FIELDS), FEED_FIELDS.map(([field, kind]) => ({ field, kind })));
+  assert.equal(Demo.FEED_NAME, 'Vela_Air_Offers');
+  assert.ok(!FIELD_NAMES.includes('_id'), 'Studio\'s _id is not a sheet column');
+});
+
+test('Demo.FEED_FIELDS: every field is one the banner reads from the feed (src/shared/offer.js)', () => {
+  const offer = read(path.join(ROOT, 'src', 'shared', 'offer.js'));
+  for (const field of FIELD_NAMES) {
+    assert.match(offer, new RegExp(`row\\.${field}\\b`), field);
+  }
+  assert.deepEqual(Object.keys(realRow('en')).filter((k) => k !== '_id'), FIELD_NAMES, 'the mock feed has the same fields in the same order');
+});
+
+test('Demo.rowTable: the London row as columns and cells in field order, URL fields as their Url, no _id', () => {
+  const { Demo } = load();
+  const table = plain(Demo.rowTable(realRow('en')));
+  assert.deepEqual(Object.keys(table).sort(), ['cells', 'columns']);
+  assert.deepEqual(table.columns, FIELD_NAMES);
+  assert.deepEqual(table.cells.map((c) => c.field), FIELD_NAMES);
+  assert.deepEqual(table.cells.map((c) => c.kind), FEED_FIELDS.map(([, kind]) => kind));
+  assert.deepEqual(table.cells.map((c) => c.display), [
+    'London',
+    'Rome',
+    'Rome is closer than you think',
+    'from £39',
+    'Travel Jan to Mar 2027',
+    'Book now',
+    'images/rome.svg',
+    '#0B3D5C',
+    'https://www.example.com/vela-air/offers/london-rome',
+    'Last seats',
+  ]);
+  for (const cell of table.cells) {
+    assert.deepEqual(Object.keys(cell).sort(), ['display', 'field', 'flag', 'kind', 'value'], cell.field);
+    assert.equal(cell.flag, null, cell.field);
+    assert.equal(cell.value, cell.display, cell.field);
+  }
+});
+
+test('Demo.rowTable: Berlin keeps the German copy and the € price, and its empty Badge is a visible cell', () => {
+  const { Demo } = load();
+  const row = realRow('de');
+  const cells = cellsOf(Demo, row);
+  assert.equal(cells.length, 10, 'no column dropped');
+  assert.equal(cellFor(Demo, row, 'Headline').display, 'Barcelona: Sonne, Strand und Tapas warten auf Sie');
+  assert.equal(cellFor(Demo, row, 'Price_Text').display, 'ab 49 €');
+  assert.equal(cellFor(Demo, row, 'Travel_Period').display, 'Reisezeitraum Januar bis März 2027');
+  assert.deepEqual(cellFor(Demo, row, 'Badge'), { field: 'Badge', kind: 'text', value: '', display: '(empty)', flag: 'empty' });
+});
+
+test('Demo.rowTable: Budapest keeps ő, ű and the Ft price exactly', () => {
+  const { Demo } = load();
+  const row = realRow('hu');
+  assert.equal(cellFor(Demo, row, 'Headline').display, 'Gyönyörű Lisszabon egy rövid repülőútra');
+  assert.equal(cellFor(Demo, row, 'Price_Text').display, '19 990 Ft-tól');
+  assert.equal(cellFor(Demo, row, 'Travel_Period').display, 'Utazás január–március 2027');
+  assert.equal(cellFor(Demo, row, 'Destination_City').display, 'Lisszabon');
+});
+
+test('Demo.rowTable: the broken row shows its raw values, with blank and space-only cells flagged', () => {
+  const { Demo } = load();
+  const byField = Object.fromEntries(cellsOf(Demo, realRow('broken')).map((c) => [c.field, c]));
+  assert.deepEqual(byField.Headline, { field: 'Headline', kind: 'text', value: '', display: '(empty)', flag: 'empty' });
+  assert.deepEqual(byField.CTA, { field: 'CTA', kind: 'text', value: ' ', display: '(spaces only)', flag: 'spaces' });
+  assert.deepEqual(byField.Exit_URL, { field: 'Exit_URL', kind: 'url', value: '', display: '(empty)', flag: 'empty' });
+  assert.deepEqual(byField.Badge.flag, 'empty');
+  // Values the validator rejects are shown as the sheet holds them; judging them is feature 5's job.
+  assert.deepEqual(byField.Price_Text, { field: 'Price_Text', kind: 'text', value: '#N/A', display: '#N/A', flag: null });
+  assert.deepEqual(byField.Background_Color, { field: 'Background_Color', kind: 'text', value: '#0B3D5', display: '#0B3D5', flag: null });
+  assert.equal(byField.Destination_Image.display, 'images/paris.svg');
+  assert.equal(byField.Origin_City.display, 'London');
+});
+
+test('Demo.rowTable: anything that is not a row gives ten empty cells and never throws', () => {
+  const { Demo } = load();
+  for (const bad of [null, undefined, [], ['x'], 'row', 42, true, () => {}]) {
+    const table = plain(Demo.rowTable(bad));
+    assert.deepEqual(table.columns, FIELD_NAMES, String(bad));
+    assert.deepEqual(table.cells.map((c) => [c.field, c.value, c.display, c.flag]), FIELD_NAMES.map((f) => [f, '', '(empty)', 'empty']), String(bad));
+  }
+  assert.deepEqual(plain(Demo.rowTable()).columns, FIELD_NAMES);
+});
+
+test('Demo.rowTable: missing, null, numeric, nested and odd values each give a cell, never a missing column', () => {
+  const { Demo } = load();
+  const row = {
+    Origin_City: 'London',
+    Headline: null,
+    Price_Text: 49,
+    Travel_Period: { text: 'Jan' },
+    CTA: ['Book'],
+    Destination_Image: 'images/rome.svg', // a bare string where Studio has { Url }
+    Background_Color: false,
+    Exit_URL: { Url: { href: 'x' } },
+    Badge: '\t \n',
+    Extra_Field: 'ignored',
+  };
+  const byField = Object.fromEntries(cellsOf(Demo, row).map((c) => [c.field, c]));
+  assert.deepEqual(Object.keys(byField), FIELD_NAMES, 'fixed columns, extra keys ignored');
+  assert.deepEqual([byField.Destination_City.value, byField.Destination_City.flag], ['', 'empty'], 'missing field');
+  assert.deepEqual([byField.Headline.value, byField.Headline.flag], ['', 'empty'], 'null');
+  assert.deepEqual([byField.Price_Text.value, byField.Price_Text.display, byField.Price_Text.flag], ['49', '49', null], 'number as text');
+  assert.deepEqual([byField.Background_Color.display, byField.Background_Color.flag], ['false', null], 'boolean as text');
+  for (const field of ['Travel_Period', 'CTA', 'Destination_Image', 'Exit_URL']) {
+    assert.deepEqual([byField[field].value, byField[field].display, byField[field].flag], ['', '(unreadable value)', 'unreadable'], field);
+  }
+  assert.deepEqual([byField.Badge.value, byField.Badge.display, byField.Badge.flag], ['\t \n', '(spaces only)', 'spaces']);
+  const urls = Object.fromEntries(cellsOf(Demo, { Destination_Image: {}, Exit_URL: { Url: null } }).map((c) => [c.field, c]));
+  assert.deepEqual([urls.Destination_Image.value, urls.Destination_Image.flag], ['', 'empty'], 'a URL object without Url');
+  assert.deepEqual([urls.Exit_URL.value, urls.Exit_URL.flag], ['', 'empty'], 'Url null');
+  assert.equal(cellFor(Demo, { Exit_URL: { Url: 7 } }, 'Exit_URL').display, '7');
+  assert.equal(cellFor(Demo, { Exit_URL: null }, 'Exit_URL').flag, 'empty');
+});
+
+test('Demo.rowTable: values are shown whole and untrimmed; only own properties count', () => {
+  const { Demo } = load();
+  const long = `https://www.example.com/${'a'.repeat(500)}?q=1`;
+  assert.equal(cellFor(Demo, { Exit_URL: { Url: long } }, 'Exit_URL').display, long, 'never shortened');
+  assert.equal(cellFor(Demo, { Headline: '  Rome  ' }, 'Headline').display, '  Rome  ', 'not trimmed');
+  const inherited = Object.create({ Headline: 'from the prototype', Exit_URL: { Url: 'https://x.example/' } });
+  assert.equal(cellFor(Demo, inherited, 'Headline').flag, 'empty');
+  assert.equal(cellFor(Demo, inherited, 'Exit_URL').flag, 'empty');
+  const urlInherited = { Exit_URL: Object.create({ Url: 'https://x.example/' }) };
+  assert.equal(cellFor(Demo, urlInherited, 'Exit_URL').flag, 'empty');
+  assert.equal(cellFor(Demo, { Headline: '<b>x</b> & y' }, 'Headline').display, '<b>x</b> & y', 'markup is text');
+});
+
+test('Demo.rowTable reads only its argument, does not change it, and returns new objects each call', () => {
+  const { Demo } = loadTrapped();
+  const row = realRow('de');
+  const before = JSON.stringify(row);
+  Object.freeze(row);
+  Object.freeze(row.Exit_URL);
+  const a = Demo.rowTable(row);
+  a.columns.push('x');
+  a.cells[0].display = 'changed';
+  const b = plain(Demo.rowTable(row));
+  assert.deepEqual(b.columns, FIELD_NAMES);
+  assert.equal(b.cells[0].display, 'Berlin');
+  assert.equal(JSON.stringify(row), before);
+  assert.deepEqual(plain(Demo.FEED_FIELDS).map((f) => f.field), FIELD_NAMES, 'the table is not changed through a result');
+});
+
+test('Demo.readFeedRow: null until the banner has bound its row, then row 0 of dynamicContent', () => {
+  const { Demo } = loadTrapped();
+  const content = realContent('hu');
+  const notReady = [
+    null,
+    undefined,
+    {}, // about:blank before the banner document
+    { Banner: {} }, // banner scripts ran, Enabler not started
+    { Banner: {}, dynamicContent: content }, // Enabler set dynamicContent, main.js not run yet
+    { Banner: { offerProblems: undefined }, dynamicContent: content },
+    { Banner: { offerProblems: 'x' }, dynamicContent: content },
+    { Banner: null, dynamicContent: content },
+    crossOriginWindow(),
+    { get Banner() { throw new Error('boom'); } },
+  ];
+  for (const win of notReady) {
+    assert.equal(Demo.readFeedRow(win), null);
+  }
+  const result = Demo.readFeedRow(readyWindow(content));
+  assert.deepEqual(Object.keys(result), ['row']);
+  assert.equal(result.row, content.Vela_Air_Offers[0], 'the same row object, row 0');
+  assert.equal(result.row.Origin_City, 'Budapest');
+  assert.equal(Demo.readFeedRow(readyWindow(realContent('broken'))).row.Price_Text, '#N/A', 'the broken row is row 0 when selected');
+  for (const content2 of [undefined, null, {}, { Vela_Air_Offers: [] }, { Vela_Air_Offers: 'x' }, { Other_Feed: [{}] }]) {
+    const r = Demo.readFeedRow(readyWindow(content2));
+    assert.ok(r !== null, 'ready');
+    assert.equal(r.row, undefined, JSON.stringify(content2));
+  }
+  const otherRealm = vm.runInNewContext('({ Banner: { offerProblems: [] }, dynamicContent: { Vela_Air_Offers: [{ Origin_City: "Berlin" }] } })');
+  assert.equal(Demo.readFeedRow(otherRealm).row.Origin_City, 'Berlin', 'arrays from the iframe\'s realm count');
+});
+
+test('demo/index.html: the feed table is hidden markup after the banner, with a caption, header row and body row', () => {
+  const html = read(HTML_FILE);
+  const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
+  const m = /<section\b([^>]*)>([\s\S]*?)<\/section>/g;
+  const sections = [...main.matchAll(m)];
+  assert.equal(sections.length, 3, 'controls, stage, feed row');
+  const feed = sections[2];
+  const a = Object.fromEntries(htmlAttrs(feed[1]));
+  assert.equal(a.id, 'feed-row');
+  assert.equal(a.class, 'feed');
+  assert.ok('hidden' in a, 'hidden until the script shows it');
+  assert.ok(a['aria-label'] && a['aria-label'].trim() !== '');
+  assert.ok(main.indexOf('<iframe') < main.indexOf('id="feed-row"'), 'after the banner');
+  const inner = feed[2];
+  assert.match(inner, /<p class="feed-note">[^<]*ad server[^<]*<\/p>/, 'one line on what the row stands for');
+  assert.match(inner, /<div class="feed-table-wrap" role="region" aria-labelledby="feed-row-caption" tabindex="0">\s*<table class="feed-table">\s*<caption id="feed-row-caption">[^<]+<\/caption>\s*<thead><tr id="feed-row-head"><\/tr><\/thead>\s*<tbody><tr id="feed-row-cells"><\/tr><\/tbody>\s*<\/table>\s*<\/div>/);
+  for (const field of FIELD_NAMES) {
+    assert.ok(!html.includes(field), `${field} comes from Demo.FEED_FIELDS, not the markup`);
+  }
+  assert.doesNotMatch(inner, /aria-live/, 'the table is not a live region');
+});
+
+test('demo/demo.css: the feed table scrolls sideways inside its wrapper and flags blank cells', () => {
+  const css = read(STYLE_FILE);
+  assert.match(css, /\.feed-table-wrap\s*\{[^}]*overflow-x:\s*auto/);
+  assert.match(css, /\.feed-table-wrap:focus-visible/);
+  assert.match(css, /\.feed-table\s+th\b/);
+  assert.match(css, /\.is-flagged\b/);
+  assert.match(css, /\.is-url\b/);
+});
+
+test('Demo.createFeedTable: renders the header from FEED_FIELDS, shows the section and a waiting row', () => {
+  const { Demo } = load();
+  const page = fakePage();
+  const timers = fakeTimers();
+  const table = Demo.createFeedTable({ document: page.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  assert.deepEqual(Object.keys(table).sort(), ['watch']);
+  assert.equal(page.doc.getElementById('feed-row').hidden, false);
+  const view = tableView(page);
+  assert.deepEqual(view.head, FIELD_NAMES);
+  assert.deepEqual(view.headTags, FIELD_NAMES.map(() => 'TH'));
+  assert.deepEqual(view.scopes, FIELD_NAMES.map(() => 'col'));
+  assert.deepEqual(view.cells, [WAIT_TEXT]);
+  assert.deepEqual(view.cellTags, ['TD']);
+  assert.deepEqual(view.colspans, ['10']);
+  assert.deepEqual(view.classes, ['feed-wait']);
+  assert.equal(timers.pending(), 0, 'no polling before watch');
+});
+
+test('Demo.createFeedTable: a page without one of its elements throws a TypeError naming the id', () => {
+  for (const id of ['feed-row', 'feed-row-head', 'feed-row-cells']) {
+    const { Demo } = load();
+    const page = fakePage();
+    const el = page.doc.getElementById(id);
+    el.parentNode.removeChild(el);
+    const timers = fakeTimers();
+    assert.throws(
+      () => Demo.createFeedTable({ document: page.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout }),
+      (err) => err.name === 'TypeError' && err.message.includes(id),
+      id,
+    );
+  }
+});
+
+test('feed table: waits through the real start-up stages and shows the row once Banner.offerProblems is set', () => {
+  const page = startWithTable('?loc=berlin');
+  const frame = frameOf(page);
+  assert.deepEqual(page.frames, [frame], 'told about the new iframe once');
+  assert.deepEqual(tableView(page).cells, [WAIT_TEXT]);
+  const content = realContent('de');
+  const stages = [null, {}, { Banner: {} }, { Banner: {}, dynamicContent: content }];
+  for (const win of stages) {
+    frame.win = win;
+    page.timers.advance(page.Demo.FEED_POLL_MS);
+    assert.deepEqual(tableView(page).cells, [WAIT_TEXT], JSON.stringify(win && Object.keys(win)));
+  }
+  frame.win = readyWindow(content);
+  page.timers.advance(page.Demo.FEED_POLL_MS);
+  const view = tableView(page);
+  assert.deepEqual(view.head, FIELD_NAMES, 'header unchanged');
+  assert.deepEqual(view.cellTags, FIELD_NAMES.map(() => 'TD'));
+  assert.deepEqual(view.cells, cellsOf(page.Demo, content.Vela_Air_Offers[0]).map((c) => c.display));
+  assert.equal(view.cells[3], 'ab 49 €');
+  assert.equal(view.cells[9], '(empty)', 'Berlin has no badge: an empty cell, not a missing one');
+  assert.deepEqual(view.colspans, FIELD_NAMES.map(() => null));
+  assert.equal(page.timers.pending(), 0, 'polling stops once the row is shown');
+});
+
+test('feed table: polls every FEED_POLL_MS, reading contentWindow afresh each time', () => {
+  const page = startWithTable('');
+  const frame = frameOf(page);
+  assert.equal(page.Demo.FEED_POLL_MS, 250);
+  assert.equal(page.Demo.FEED_TIMEOUT_MS, 15000);
+  page.timers.advance(1000);
+  assert.ok(page.timers.calls.length >= 4 && page.timers.calls.every((ms) => ms === 250), 'setTimeout(fn, 250) each time');
+  frame.win = {}; // the window object changes as the frame navigates
+  page.timers.advance(250);
+  frame.win = readyWindow(realContent('en'));
+  page.timers.advance(249);
+  assert.deepEqual(tableView(page).cells, [WAIT_TEXT], 'not before the next poll');
+  page.timers.advance(1);
+  assert.equal(tableView(page).cells[0], 'London');
+});
+
+test('feed table: classes mark URL cells and flagged cells; the broken row shows its blanks', () => {
+  const page = startWithTable('?broken=1');
+  frameOf(page).win = readyWindow(realContent('broken'), [{ field: 'headline' }]);
+  page.timers.advance(250);
+  const view = tableView(page);
+  const byField = Object.fromEntries(FIELD_NAMES.map((f, i) => [f, { text: view.cells[i], cls: view.classes[i] }]));
+  assert.deepEqual(byField.Headline, { text: '(empty)', cls: 'feed-cell is-flagged' });
+  assert.deepEqual(byField.CTA, { text: '(spaces only)', cls: 'feed-cell is-flagged' });
+  assert.deepEqual(byField.Exit_URL, { text: '(empty)', cls: 'feed-cell is-url is-flagged' });
+  assert.deepEqual(byField.Destination_Image, { text: 'images/paris.svg', cls: 'feed-cell is-url' });
+  assert.deepEqual(byField.Price_Text, { text: '#N/A', cls: 'feed-cell' });
+  assert.deepEqual(byField.Background_Color, { text: '#0B3D5', cls: 'feed-cell' });
+});
+
+test('feed table: a location or size switch clears the table and shows the new banner\'s row', () => {
+  const page = startWithTable('');
+  const london = frameOf(page);
+  london.win = readyWindow(realContent('en'));
+  page.timers.advance(250);
+  assert.equal(tableView(page).cells[0], 'London');
+  button(page, 'location-switch', 'Budapest').click();
+  const budapest = frameOf(page);
+  assert.notEqual(budapest, london);
+  assert.deepEqual(page.frames, [london, budapest]);
+  assert.deepEqual(tableView(page).cells, [WAIT_TEXT], 'the old row is gone at once');
+  budapest.win = readyWindow(realContent('hu'));
+  page.timers.advance(250);
+  assert.equal(tableView(page).cells[2], 'Gyönyörű Lisszabon egy rövid repülőútra');
+  assert.equal(tableView(page).cells[3], '19 990 Ft-tól');
+  button(page, 'size-switch', '728x90').click();
+  assert.equal(page.frames.length, 3);
+  assert.deepEqual(tableView(page).cells, [WAIT_TEXT], 'a size switch reloads the banner too');
+  frameOf(page).win = readyWindow(realContent('hu'));
+  page.timers.advance(250);
+  assert.equal(tableView(page).cells[0], 'Budapest');
+  assert.equal(page.timers.pending(), 0);
+});
+
+test('feed table: a read for an older iframe never overwrites the table after a newer switch', () => {
+  const page = startWithTable('');
+  const london = frameOf(page);
+  button(page, 'location-switch', 'Berlin').click();
+  const berlin = frameOf(page);
+  london.win = readyWindow(realContent('en')); // the old banner gets ready late (it is detached anyway)
+  page.timers.advance(250);
+  assert.deepEqual(tableView(page).cells, [WAIT_TEXT]);
+  assert.equal(page.timers.pending(), 1, 'one poll running: the old one was cancelled');
+  berlin.win = readyWindow(realContent('de'));
+  page.timers.advance(250);
+  assert.equal(tableView(page).cells[0], 'Berlin');
+});
+
+test('feed table: watch drops the previous watch even when both iframes are still in the page', () => {
+  const { Demo } = load();
+  const page = fakePage();
+  const timers = fakeTimers();
+  const table = Demo.createFeedTable({ document: page.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const a = page.doc.createElement('iframe');
+  const b = page.doc.createElement('iframe');
+  page.doc.body.appendChild(a);
+  page.doc.body.appendChild(b);
+  const watch = table.watch; // called detached, as an onFrame callback is
+  watch(a);
+  watch(b);
+  a.win = readyWindow(realContent('en'));
+  timers.advance(5000);
+  assert.deepEqual(tableView(page).cells, [WAIT_TEXT], 'a is stale');
+  b.win = readyWindow(realContent('hu'));
+  timers.advance(250);
+  assert.equal(tableView(page).cells[0], 'Budapest');
+  watch(a);
+  assert.equal(tableView(page).cells[0], 'London', 'a frame that is already ready is shown at once, with no timer');
+  assert.equal(timers.pending(), 0);
+});
+
+test('feed table: gives up after FEED_TIMEOUT_MS with a message, and handles a ready banner with no row', () => {
+  const page = startWithTable('');
+  frameOf(page).win = crossOriginWindow();
+  page.timers.advance(14999);
+  assert.deepEqual(tableView(page).cells, [WAIT_TEXT]);
+  page.timers.advance(1);
+  assert.deepEqual(tableView(page).cells, [TIMEOUT_TEXT]);
+  assert.deepEqual(tableView(page).colspans, ['10']);
+  assert.deepEqual(tableView(page).classes, ['feed-wait']);
+  assert.equal(page.timers.pending(), 0, 'stopped');
+  page.timers.advance(60000);
+  assert.deepEqual(tableView(page).cells, [TIMEOUT_TEXT]);
+  button(page, 'location-switch', 'Berlin').click();
+  assert.deepEqual(tableView(page).cells, [WAIT_TEXT], 'a switch starts again');
+  frameOf(page).win = readyWindow(undefined);
+  page.timers.advance(250);
+  assert.deepEqual(tableView(page).cells, [NO_ROW_TEXT]);
+  assert.equal(page.timers.pending(), 0);
+});
+
+test('controller: onFrame is called once for every banner iframe, never for a replay in place', () => {
+  const page = startWithTable('');
+  assert.deepEqual(page.frames, [frameOf(page)], 'the landing iframe, not reloaded, once');
+  page.controller.setState({ location: 'berlin' });
+  assert.equal(page.frames.length, 2);
+  assert.equal(page.frames[1], frameOf(page));
+  frameOf(page).win = bannerWindow(true);
+  page.controller.replay();
+  button(page, 'location-switch', 'Berlin').click(); // pressed: replays
+  assert.equal(page.frames.length, 2, 'Banner.replay keeps the iframe: no new watch');
+  frameOf(page).win = bannerWindow(false);
+  assert.equal(page.controller.replay(), 'reloaded');
+  assert.equal(page.frames.length, 3, 'a replay that reloads gives a new iframe');
+  assert.equal(page.frames[2], frameOf(page));
+  const opened = startWithTable('?loc=budapest&size=300x600');
+  assert.deepEqual(opened.frames, [frameOf(opened)], 'a pasted address: one load, one call');
+  assert.equal(frameOf(opened).getAttribute('src'), '300x600/?row=hu');
+});
+
+test('controller: onFrame is optional and anything but a function is ignored', () => {
+  for (const onFrame of [undefined, null, 'x', {}]) {
+    const { Demo } = load();
+    const page = fakePage();
+    const controller = Demo.createController({ document: page.doc, history: page.history, location: page.location, sizes: SIZES, onFrame });
+    assert.doesNotThrow(() => button(page, 'location-switch', 'Berlin').click(), String(onFrame));
+    assert.equal(controller.getState().location, 'berlin');
+  }
+});
+
+test('feed table: reads only its env, never window, document, timers or Banner globals', () => {
+  const context = loadTrappedWithHistory();
+  for (const name of ['setTimeout', 'clearTimeout', 'dynamicContent']) {
+    Object.defineProperty(context, name, {
+      get() {
+        throw new Error(`read the page global ${name}`);
+      },
+    });
+  }
+  const page = fakePage(`${PAGE_URL}?loc=budapest`);
+  const timers = fakeTimers();
+  const table = context.Demo.createFeedTable({ document: page.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  context.Demo.createController({ document: page.doc, history: page.history, location: page.location, sizes: SIZES, onFrame: table.watch });
+  frameOf(page).win = readyWindow(realContent('hu'));
+  timers.advance(250);
+  assert.equal(tableView(page).cells[0], 'Budapest');
+});
+
+test('Demo.start: wires the feed table to the controller with the page\'s timers', () => {
+  const page = fakePage(`${PAGE_URL}?loc=budapest`);
+  const timers = fakeTimers();
+  const { manifestSource } = require(path.join(ROOT, 'build', 'build.js'));
+  const context = vm.createContext({ document: page.doc, history: page.history, location: page.location, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  vm.runInContext(manifestSource(SIZES), context);
+  vm.runInContext(read(SCRIPT_FILE), context, { filename: SCRIPT_FILE });
+  assert.equal(page.doc.getElementById('feed-row').hidden, false);
+  assert.deepEqual(tableView(page).cells, [WAIT_TEXT]);
+  frameOf(page).win = readyWindow(realContent('hu'));
+  timers.advance(250);
+  assert.equal(tableView(page).cells[3], '19 990 Ft-tól');
+  button(page, 'location-switch', 'Berlin').click();
+  assert.deepEqual(tableView(page).cells, [WAIT_TEXT]);
+  frameOf(page).win = readyWindow(realContent('de'));
+  timers.advance(250);
+  assert.equal(tableView(page).cells[3], 'ab 49 €');
+  assert.deepEqual(Object.keys(context).sort(), ['Demo', 'DemoManifest', 'clearTimeout', 'document', 'history', 'location', 'setTimeout']);
 });

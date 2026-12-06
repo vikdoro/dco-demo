@@ -52,7 +52,7 @@ Done when:
 Depends on: 2.
 
 ## 4. Feed row table
-Status: todo
+Status: done
 
 The current feed row is shown beside the banner as a table, as it would look in a sheet: one row of values under the field names.
 

@@ -13,14 +13,26 @@
 // The page's controls (feature 3):
 //   Demo.sizeDimensions(size)           { width, height } for '<w>x<h>', else null (pure)
 //   Demo.describeState(state, sizes)    'Berlin, 728x90', 'broken row, 728x90' (+ ', <image label>') (pure)
-//   Demo.createController(env)          wires the page: env = { document, history, location, sizes };
+//   Demo.createController(env)          wires the page: env = { document, history, location, sizes, onFrame };
 //                                       renders the switches, loads each state in a fresh iframe, writes the
 //                                       address with history.replaceState, replays; returns
-//                                       { getState, setState, replay, getFrame }. Reads only env.
+//                                       { getState, setState, replay, getFrame }. Reads only env. The optional
+//                                       env.onFrame(frame) is called once for every banner iframe that comes
+//                                       into use (the landing one, or each load); not for a replay in place.
 //   Demo.start()                        the only code that reads the page globals (document, history,
-//                                       location, DemoManifest), at call time; returns a controller
+//                                       location, DemoManifest, setTimeout, clearTimeout), at call time;
+//                                       creates the feed table, then the controller with onFrame: table.watch
 //   the last statement of this file calls Demo.start() when the page has #demo-controls and keeps the
 //   result in Demo.controller
+// The feed row table (feature 4), the row the banner shows laid out like the feed sheet:
+//   Demo.FEED_NAME, FEED_FIELDS         the feed's name and its ten columns { field, kind: 'text' | 'url' }
+//   Demo.FEED_POLL_MS, FEED_TIMEOUT_MS  how often (250 ms) and how long (15000 ms) the table waits for a banner
+//   Demo.rowTable(row)                  { columns, cells } of { field, kind, value, display, flag } (pure)
+//   Demo.readFeedRow(win)               { row } of a banner window's dynamicContent once Banner.offerProblems
+//                                       is an array, else null; reads win only, never assigns to Banner
+//   Demo.createFeedTable(env)           env = { document, setTimeout, clearTimeout }; renders the header and
+//                                       returns { watch(frame) }, which shows the waiting message, polls the
+//                                       frame and fills the table; a newer watch drops an older one
 var Demo = Demo || {};
 
 Demo.LOCATIONS = [ // viewer location -> ?row= key of the banner; order = button order
@@ -35,6 +47,22 @@ Demo.IMAGE_MODES = [ // the first entry is the default ("no change"); add a mode
   { key: 'none', label: 'Normal image' },
   { key: 'fail', label: 'Failing image (simulated)' }
 ];
+
+Demo.FEED_NAME = 'Vela_Air_Offers';
+Demo.FEED_FIELDS = [ // plan order; kind 'url' = Studio's { Url } object
+  { field: 'Origin_City', kind: 'text' },
+  { field: 'Destination_City', kind: 'text' },
+  { field: 'Headline', kind: 'text' },
+  { field: 'Price_Text', kind: 'text' },
+  { field: 'Travel_Period', kind: 'text' },
+  { field: 'CTA', kind: 'text' },
+  { field: 'Destination_Image', kind: 'url' },
+  { field: 'Background_Color', kind: 'text' },
+  { field: 'Exit_URL', kind: 'url' },
+  { field: 'Badge', kind: 'text' }
+];
+Demo.FEED_POLL_MS = 250;
+Demo.FEED_TIMEOUT_MS = 15000;
 
 (function () {
   var hasOwn = Object.prototype.hasOwnProperty;
@@ -235,6 +263,186 @@ Demo.IMAGE_MODES = [ // the first entry is the default ("no change"); add a mode
     return text;
   };
 
+  var EMPTY_TEXT = '(empty)';
+  var SPACES_TEXT = '(spaces only)';
+  var UNREADABLE_TEXT = '(unreadable value)';
+
+  // The cell for one value: { value, flag } with flag null, 'empty', 'spaces' or 'unreadable'.
+  // Numbers and booleans are read as their text; the value is never trimmed or shortened.
+  function cellOf(v) {
+    if (v === undefined || v === null) {
+      return { value: '', flag: 'empty' };
+    }
+    if (typeof v === 'number' || typeof v === 'boolean') {
+      v = String(v);
+    }
+    if (typeof v !== 'string') {
+      return { value: '', flag: 'unreadable' };
+    }
+    if (v === '') {
+      return { value: '', flag: 'empty' };
+    }
+    if (/^\s+$/.test(v)) {
+      return { value: v, flag: 'spaces' };
+    }
+    return { value: v, flag: null };
+  }
+
+  // A feed row as the columns and cells of a one-row sheet table. A new object each call; only the own
+  // properties of row are read, row is not changed and anything that is not an object gives empty cells.
+  Demo.rowTable = function (row) {
+    var isRow = row !== null && typeof row === 'object' && !Array.isArray(row);
+    var columns = [];
+    var cells = [];
+    for (var i = 0; i < Demo.FEED_FIELDS.length; i++) {
+      var field = Demo.FEED_FIELDS[i].field;
+      var kind = Demo.FEED_FIELDS[i].kind;
+      var raw = isRow && hasOwn.call(row, field) ? row[field] : undefined;
+      var cell;
+      if (kind === 'url' && raw !== undefined && raw !== null) {
+        if (typeof raw === 'object' && !Array.isArray(raw)) {
+          cell = cellOf(hasOwn.call(raw, 'Url') ? raw.Url : undefined);
+        } else {
+          cell = { value: '', flag: 'unreadable' };
+        }
+      } else {
+        cell = cellOf(raw);
+      }
+      var display = cell.value;
+      if (cell.flag === 'empty') {
+        display = EMPTY_TEXT;
+      } else if (cell.flag === 'spaces') {
+        display = SPACES_TEXT;
+      } else if (cell.flag === 'unreadable') {
+        display = UNREADABLE_TEXT;
+      }
+      columns.push(field);
+      cells.push({ field: field, kind: kind, value: cell.value, display: display, flag: cell.flag });
+    }
+    return { columns: columns, cells: cells };
+  };
+
+  // { row } once the banner window has bound its row (Banner.offerProblems is an array), where row is
+  // row 0 of dynamicContent[FEED_NAME] or undefined when there is none; null before that, and for any
+  // window that cannot be read. Reads win only.
+  Demo.readFeedRow = function (win) {
+    try {
+      if (!win || !win.Banner || !Array.isArray(win.Banner.offerProblems)) {
+        return null;
+      }
+      var content = win.dynamicContent;
+      var list = content !== null && typeof content === 'object' ? content[Demo.FEED_NAME] : undefined;
+      return { row: Array.isArray(list) ? list[0] : undefined };
+    } catch (e) {
+      return null;
+    }
+  };
+
+  var FEED_IDS = ['feed-row', 'feed-row-head', 'feed-row-cells'];
+
+  // The feed row table. env = { document, setTimeout, clearTimeout }; everything goes through env.
+  // Throws a TypeError naming the id of a missing element. Returns { watch(frame) }: watch shows the
+  // waiting message, then polls the frame until its banner has bound its row, and shows the row.
+  Demo.createFeedTable = function (env) {
+    var doc = env.document;
+    var els = {};
+    var i;
+    for (i = 0; i < FEED_IDS.length; i++) {
+      els[FEED_IDS[i]] = doc.getElementById(FEED_IDS[i]);
+      if (els[FEED_IDS[i]] === null || els[FEED_IDS[i]] === undefined) {
+        throw new TypeError('the demo page has no #' + FEED_IDS[i]);
+      }
+    }
+    var head = els['feed-row-head'];
+    var body = els['feed-row-cells'];
+    var token = 0;
+    var timer = null;
+
+    function empty(el) {
+      while (el.firstChild) {
+        el.removeChild(el.firstChild);
+      }
+    }
+
+    function showMessage(text) {
+      empty(body);
+      var td = doc.createElement('td');
+      td.setAttribute('class', 'feed-wait');
+      td.setAttribute('colspan', String(Demo.FEED_FIELDS.length));
+      td.textContent = text;
+      body.appendChild(td);
+    }
+
+    function showRow(row) {
+      if (row === null || typeof row !== 'object' || Array.isArray(row)) {
+        showMessage('The banner has no feed row.');
+        return;
+      }
+      var cells = Demo.rowTable(row).cells;
+      empty(body);
+      for (var k = 0; k < cells.length; k++) {
+        var td = doc.createElement('td');
+        var cls = 'feed-cell';
+        if (cells[k].kind === 'url') {
+          cls += ' is-url';
+        }
+        if (cells[k].flag !== null) {
+          cls += ' is-flagged';
+        }
+        td.setAttribute('class', cls);
+        td.textContent = cells[k].display;
+        body.appendChild(td);
+      }
+    }
+
+    empty(head);
+    for (i = 0; i < Demo.FEED_FIELDS.length; i++) {
+      var th = doc.createElement('th');
+      th.setAttribute('scope', 'col');
+      th.textContent = Demo.FEED_FIELDS[i].field;
+      head.appendChild(th);
+    }
+    showMessage('Waiting for the banner to read the feed…');
+    els['feed-row'].hidden = false;
+
+    function watch(frame) {
+      token += 1;
+      var mine = token;
+      var waited = 0;
+      if (timer !== null) {
+        env.clearTimeout(timer);
+        timer = null;
+      }
+      showMessage('Waiting for the banner to read the feed…');
+
+      function poll() {
+        if (mine !== token) {
+          return;
+        }
+        timer = null;
+        var win = null;
+        try {
+          win = frame.contentWindow;
+        } catch (e) {
+          win = null;
+        }
+        var result = Demo.readFeedRow(win);
+        if (result !== null) {
+          showRow(result.row);
+        } else if (waited >= Demo.FEED_TIMEOUT_MS) {
+          showMessage('The banner did not report its feed row.');
+        } else {
+          waited += Demo.FEED_POLL_MS;
+          timer = env.setTimeout(poll, Demo.FEED_POLL_MS);
+        }
+      }
+
+      poll();
+    }
+
+    return { watch: watch };
+  };
+
   var ELEMENT_IDS = ['banner-frame', 'demo-controls', 'location-switch', 'size-switch', 'replay-button', 'demo-status'];
 
   // Wires the page. env = { document, history, location, sizes }; everything the page does goes
@@ -244,6 +452,7 @@ Demo.IMAGE_MODES = [ // the first entry is the default ("no change"); add a mode
     var hist = env.history;
     var loc = env.location;
     var sizes = env.sizes;
+    var onFrame = typeof env.onFrame === 'function' ? env.onFrame : null;
     var els = {};
     var i;
     for (i = 0; i < ELEMENT_IDS.length; i++) {
@@ -289,6 +498,9 @@ Demo.IMAGE_MODES = [ // the first entry is the default ("no change"); add a mode
       fresh.setAttribute('src', Demo.bannerUrl(state, sizes));
       frame.parentNode.replaceChild(fresh, frame);
       frame = fresh;
+      if (onFrame !== null) {
+        onFrame(frame);
+      }
     }
 
     function replay() {
@@ -370,11 +582,16 @@ Demo.IMAGE_MODES = [ // the first entry is the default ("no change"); add a mode
       replay();
     });
     updatePressed();
+    var loaded = false;
     if (frame.getAttribute('src') !== Demo.bannerUrl(state, sizes)) {
       load();
+      loaded = true;
     }
     setStatus('Showing');
     els['demo-controls'].hidden = false;
+    if (!loaded && onFrame !== null) {
+      onFrame(frame);
+    }
 
     return {
       getState: copyState,
@@ -389,11 +606,23 @@ Demo.IMAGE_MODES = [ // the first entry is the default ("no change"); add a mode
   // Starts the page: the only code that reads the browser globals, at call time.
   Demo.start = function () {
     var manifest = typeof DemoManifest === 'undefined' ? undefined : DemoManifest;
+    var timeoutFn = setTimeout;
+    var clearFn = clearTimeout;
+    var table = Demo.createFeedTable({
+      document: document,
+      setTimeout: function (fn, ms) {
+        return timeoutFn(fn, ms);
+      },
+      clearTimeout: function (id) {
+        clearFn(id);
+      }
+    });
     return Demo.createController({
       document: document,
       history: history,
       location: location,
-      sizes: Demo.sizeNames(manifest)
+      sizes: Demo.sizeNames(manifest),
+      onFrame: table.watch
     });
   };
 })();

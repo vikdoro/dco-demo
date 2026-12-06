@@ -27,6 +27,16 @@
     <section class="stage" aria-label="Banner preview">
       <iframe id="banner-frame" class="banner-frame" title="Vela Air banner preview" src="300x250/?row=en" width="300" height="250"></iframe>
     </section>
+    <section id="feed-row" class="feed" aria-label="Feed row" hidden>
+      <p class="feed-note">In Studio the ad server picks this feed row for each viewer; here the viewer-location switch stands in for it.</p>
+      <div class="feed-table-wrap" role="region" aria-labelledby="feed-row-caption" tabindex="0">
+        <table class="feed-table">
+          <caption id="feed-row-caption">Feed row the banner shows</caption>
+          <thead><tr id="feed-row-head"></tr></thead>
+          <tbody><tr id="feed-row-cells"></tr></tbody>
+        </table>
+      </div>
+    </section>
   </main>
   <script src="manifest.js"></script>
   <script src="demo.js"></script>

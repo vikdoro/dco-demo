@@ -119,3 +119,78 @@ body {
   color: var(--muted);
   font-size: 0.875rem;
 }
+
+.feed {
+  margin-top: 16px;
+}
+
+.feed-note {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.feed-table-wrap {
+  overflow-x: auto;
+  background: var(--stage);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.feed-table-wrap:focus-visible {
+  outline: 3px solid #2f6fde;
+  outline-offset: 2px;
+}
+
+.feed-table {
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.feed-table caption {
+  padding: 8px 10px;
+  text-align: left;
+  font-weight: 600;
+}
+
+.feed-table th,
+.feed-table td {
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.feed-table th:first-child,
+.feed-table td:first-child {
+  border-left: 0;
+}
+
+.feed-table th {
+  background: var(--paper);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.feed-cell {
+  min-width: 7em;
+  max-width: 16em;
+  overflow-wrap: anywhere;
+}
+
+.feed-cell.is-url {
+  min-width: 12em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.feed-cell.is-flagged {
+  background: #fdf3e1;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.feed-wait {
+  color: var(--muted);
+}
