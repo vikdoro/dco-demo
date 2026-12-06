@@ -10,7 +10,7 @@ const ROOT = path.join(__dirname, '..');
 const SHARED = path.join(ROOT, 'src', 'shared');
 const INDEX_FILE = path.join(ROOT, 'src', 'sizes', '300x250', 'index.html');
 const MAIN_FILE = path.join(SHARED, 'main.js');
-const SCRIPTS = ['row.js', 'feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
+const SCRIPTS = ['row.js', 'feed.js', 'offer.js', 'validate.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
 const BROWSER_GLOBALS = ['window', 'location', 'document', 'studio', 'Enabler', 'Image', 'setTimeout', 'clearTimeout', 'gsap'];
 
 const EVENTS = {
@@ -111,7 +111,7 @@ function parseAttrs(text) {
 }
 
 // Builds a fake DOM from the real 300x250 markup: the #banner root, as its
-// (flattened) children every later tag with a data-text/src/bg binding, and as its
+// (flattened) children every later tag with a data-text/src/bg/requires binding, and as its
 // descendants every later tag (for querySelector('.class')).
 function fakeDocumentFromIndex() {
   const html = fs.readFileSync(INDEX_FILE, 'utf8');
@@ -126,7 +126,7 @@ function fakeDocumentFromIndex() {
     } else if (root) {
       const node = el(m[1], attrs);
       descendants.push(node);
-      if ('data-text' in attrs || 'data-src' in attrs || 'data-bg' in attrs) bound.push(node);
+      if ('data-text' in attrs || 'data-src' in attrs || 'data-bg' in attrs || 'data-requires' in attrs) bound.push(node);
     }
   }
   assert.ok(root, 'index.html has an element with id="banner"');
@@ -142,7 +142,10 @@ function fakeDocumentFromIndex() {
   function byKey(attr, key) {
     return bound.filter((b) => b.attrs[attr] === key);
   }
-  return { document, root, bound, lookups, byKey };
+  function byClass(name) {
+    return descendants.filter((d) => (d.attrs.class || '').split(/\s+/).includes(name));
+  }
+  return { document, root, bound, lookups, byKey, byClass };
 }
 
 // A fake Enabler that, like the real one in local mode, exposes the
@@ -609,4 +612,115 @@ test('the timeline animates the badge element in the offer frame', () => {
   const offerAt = tl.calls.find((c) => c[0] === 'addLabel' && c[1] === 'offer')[2];
   const ctaAt = tl.calls.find((c) => c[0] === 'addLabel' && c[1] === 'cta')[2];
   assert.ok(froms[0][3] > offerAt && froms[0][3] < ctaAt, 'positioned inside the offer frame');
+});
+
+// --- feed validation (feature 4) ---
+
+const DEFAULT_EXIT = 'https://www.example.com/vela-air/';
+
+test('main.js reads dynamicContent through typeof and validates the offer before binding', () => {
+  const source = fs.readFileSync(MAIN_FILE, 'utf8');
+  assert.match(source, /typeof\s+dynamicContent\s*===?\s*['"]undefined['"]/);
+  assert.match(source, /Banner\.validateOffer\s*\(\s*Banner\.readOffer\s*\(/);
+  assert.match(source, /Banner\.offerProblems\s*=/);
+  assert.ok(
+    source.indexOf('validateOffer') < source.indexOf('bindOffer'),
+    'validation comes before binding',
+  );
+});
+
+test('a clean row sets Banner.offerProblems to an empty array', () => {
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: true });
+  assert.ok(Array.isArray(b.context.Banner.offerProblems));
+  assert.equal(b.context.Banner.offerProblems.length, 0);
+});
+
+test('price, period and route stay visible for the market rows', () => {
+  for (const search of ['', '?row=de', '?row=hu']) {
+    const b = loadBanner({ initialized: true, pageLoaded: true, visible: true }, { search });
+    for (const key of ['priceText', 'travelPeriod']) {
+      assert.equal(b.byKey('data-text', key)[0].hidden, false, `${search}: ${key} shown`);
+    }
+    assert.equal(b.byClass('route')[0].hidden, false, `${search}: route shown`);
+  }
+});
+
+test('?row=broken: defaults are bound, the price is hidden, period and route stay', () => {
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: true }, { search: '?row=broken' });
+  const text = (key) => b.byKey('data-text', key)[0];
+  assert.equal(text('originCity').textContent, 'London');
+  assert.equal(text('destinationCity').textContent, 'Paris');
+  assert.equal(text('headline').textContent, 'Low fares across Europe');
+  assert.equal(text('priceText').textContent, '');
+  assert.equal(text('priceText').hidden, true, 'no price shown, none invented');
+  assert.equal(text('travelPeriod').textContent, 'Travel Feb to Apr 2027');
+  assert.equal(text('travelPeriod').hidden, false);
+  assert.equal(text('cta').textContent, 'Book now');
+  assert.equal(b.byClass('route')[0].hidden, false);
+  assert.equal(b.root.style.backgroundColor, '#1C2B36');
+  for (const e of b.bound) {
+    assert.doesNotMatch(String(e.textContent), /undefined|null|#N\/A/, 'no placeholder text shown');
+  }
+});
+
+test('?row=broken: the missing scene errors into the no-image fallback, then reveal and animate', () => {
+  const b = loadBanner({}, { search: '?row=broken' });
+  startAll(b);
+  assert.equal(b.images.length, 1);
+  assert.equal(b.images[0].src, 'images/paris.svg', 'the well-formed but missing URL is still tried');
+  fireImage(b, 'error');
+  assert.deepEqual(b.root.log, ['addEventListener:click', 'classList.add:no-image', 'classList.add:is-ready']);
+  assert.equal(b.timelines.length, 1);
+});
+
+test('?row=broken: a click exits to the default exit URL', () => {
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: true }, { search: '?row=broken' });
+  b.root.dispatch('click');
+  assert.deepEqual(b.exits, [['Exit', DEFAULT_EXIT]]);
+});
+
+test('?row=broken: Banner.offerProblems lists the five fixes, set before binding', () => {
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: true }, { search: '?row=broken' });
+  const problems = Array.from(b.context.Banner.offerProblems, (p) => [p.field, p.reason]);
+  assert.deepEqual(problems, [
+    ['headline', 'empty'],
+    ['priceText', 'invalid'],
+    ['cta', 'empty'],
+    ['backgroundColor', 'invalid'],
+    ['exitUrl', 'empty'],
+  ]);
+});
+
+function assertDefaultBanner(b, label) {
+  const text = (key) => b.byKey('data-text', key)[0];
+  assert.equal(text('headline').textContent, 'Low fares across Europe', label);
+  assert.equal(text('cta').textContent, 'Book now', label);
+  assert.equal(text('priceText').hidden, true, `${label}: price hidden`);
+  assert.equal(text('travelPeriod').hidden, true, `${label}: period hidden`);
+  assert.equal(b.byClass('route')[0].hidden, true, `${label}: route pill hidden`);
+  assert.equal(b.root.style.backgroundColor, '#1C2B36', label);
+  assert.equal(b.byKey('data-src', 'imageUrl')[0].getAttribute('src'), null, `${label}: no image src`);
+  // The blank image URL settles as an error on the next tick.
+  b.timers.tick(0);
+  assert.ok(b.root.classList.contains('no-image'), `${label}: no-image`);
+  assert.ok(b.root.classList.contains('is-ready'), `${label}: revealed`);
+  b.root.dispatch('click');
+  assert.deepEqual(b.exits, [['Exit', DEFAULT_EXIT]], `${label}: exits to the default`);
+}
+
+test('an empty feed still binds, reveals and exits a default banner', () => {
+  const b = loadBanner();
+  b.context.devDynamicContent.Vela_Air_Offers.length = 0;
+  assert.doesNotThrow(() => startAll(b));
+  assertDefaultBanner(b, 'empty feed');
+  assert.equal(b.context.Banner.offerProblems.length, 9);
+});
+
+test('an undefined dynamicContent still binds, reveals and exits a default banner', () => {
+  const b = loadBanner();
+  b.fire(EVENTS.INIT);
+  delete b.context.dynamicContent;
+  b.fire(EVENTS.PAGE_LOADED);
+  assert.doesNotThrow(() => b.fire(EVENTS.VISIBLE));
+  assertDefaultBanner(b, 'no dynamicContent');
 });

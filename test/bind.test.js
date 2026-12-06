@@ -360,3 +360,101 @@ test('bind.js names no offer key and no class: the optional step is driven by da
   assert.doesNotMatch(source, /badge/i, 'no badge-specific code');
   assert.doesNotMatch(source, /classList|className/, 'no class toggling');
 });
+
+// --- data-requires (feature 4): hide an element unless every listed key is filled ---
+
+function routeTree() {
+  // As in the 300x250 markup: <p class="route" data-requires="originCity destinationCity">.
+  const origin = el({ 'data-text': 'originCity' });
+  const arrow = el({ class: 'arrow' });
+  const destination = el({ 'data-text': 'destinationCity' });
+  const route = el({ class: 'route', 'data-requires': 'originCity destinationCity' }, [origin, arrow, destination]);
+  const root = el({}, [route]);
+  return { root, route, origin, destination };
+}
+
+test('data-requires: every listed key filled shows the element', () => {
+  const { root, route, origin, destination } = routeTree();
+  route.attrs.hidden = '';
+  bindOffer(root, EN_OFFER);
+  assert.equal(route.hidden, false);
+  assert.equal(route.getAttribute('hidden'), null);
+  assert.equal(origin.textContent, 'London');
+  assert.equal(destination.textContent, 'Rome');
+});
+
+test('data-requires: any listed key missing, empty or non-string hides the element', () => {
+  for (const offer of [
+    { ...EN_OFFER, originCity: '' },
+    { ...EN_OFFER, destinationCity: '' },
+    { ...EN_OFFER, originCity: '', destinationCity: '' },
+    { ...EN_OFFER, destinationCity: null },
+    { ...EN_OFFER, originCity: 7 },
+    (() => {
+      const o = { ...EN_OFFER };
+      delete o.destinationCity;
+      return o;
+    })(),
+  ]) {
+    const { root, route } = routeTree();
+    bindOffer(root, offer);
+    assert.equal(route.hidden, true, JSON.stringify([offer.originCity, offer.destinationCity]));
+    assert.equal(route.getAttribute('hidden'), '');
+  }
+});
+
+test('data-requires: no trimming in bind, so a single space counts as filled', () => {
+  const { root, route } = routeTree();
+  bindOffer(root, { ...EN_OFFER, originCity: ' ' });
+  assert.equal(route.hidden, false);
+});
+
+test('data-requires: binding again toggles the element both ways', () => {
+  const { root, route } = routeTree();
+  bindOffer(root, { ...EN_OFFER, originCity: '' });
+  assert.equal(route.hidden, true);
+  bindOffer(root, EN_OFFER);
+  assert.equal(route.hidden, false);
+  bindOffer(root, { ...EN_OFFER, destinationCity: '' });
+  assert.equal(route.hidden, true);
+});
+
+test('data-requires: extra spaces between keys are ignored; one key works too', () => {
+  const a = el({ 'data-requires': '  originCity   destinationCity ' });
+  const b = el({ 'data-requires': 'priceText' });
+  const root = el({}, [a, b]);
+  bindOffer(root, { ...EN_OFFER, priceText: '' });
+  assert.equal(a.hidden, false);
+  assert.equal(b.hidden, true);
+});
+
+test('data-requires: works on the root element itself', () => {
+  const root = el({ 'data-requires': 'headline' });
+  bindOffer(root, { ...EN_OFFER, headline: '' });
+  assert.equal(root.hidden, true);
+  bindOffer(root, EN_OFFER);
+  assert.equal(root.hidden, false);
+});
+
+test('data-requires with data-optional: hidden when either says so, one hidden write per bind', () => {
+  const node = el({ 'data-text': 'badge', 'data-optional': '', 'data-requires': 'priceText' });
+  const root = el({}, [node]);
+  bindOffer(root, { ...EN_OFFER, badge: 'Last seats' });
+  assert.equal(node.hidden, false, 'both filled');
+  bindOffer(root, { ...EN_OFFER, badge: 'Last seats', priceText: '' });
+  assert.equal(node.hidden, true, 'required key empty');
+  bindOffer(root, EN_OFFER);
+  assert.equal(node.hidden, true, 'optional text empty');
+  node.writes.length = 0;
+  bindOffer(root, { ...EN_OFFER, badge: 'Last seats' });
+  assert.equal(node.writes.filter((w) => w === 'hidden').length, 1, 'one hidden write');
+  assert.equal(node.hidden, false);
+});
+
+test('bind.js still names no offer key and no class with data-requires', () => {
+  const source = fs.readFileSync(BIND_FILE, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  assert.match(source, /data-requires/);
+  assert.doesNotMatch(source, /originCity|destinationCity|route/, 'no route-specific code');
+  assert.doesNotMatch(source, /classList|className/);
+  assert.doesNotMatch(source, /=>|\b(?:let|const)\s/, 'ES5');
+});

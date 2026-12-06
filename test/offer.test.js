@@ -36,9 +36,9 @@ function readOffer(dynamicContent) {
 }
 
 // Runs row.js then feed.js as the page does (no query string, window is the global)
-// with a fake Enabler, and returns the devDynamicContent it built.
-function loadFeedContent() {
-  const context = vm.createContext({ Enabler: { setDevDynamicContent() {} }, location: { search: '' } });
+// with a fake Enabler, and returns the devDynamicContent it built (search: the page's query string).
+function loadFeedContent(search = '') {
+  const context = vm.createContext({ Enabler: { setDevDynamicContent() {} }, location: { search } });
   context.window = context;
   for (const file of [path.join(path.dirname(FEED_FILE), 'row.js'), FEED_FILE]) {
     vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
@@ -80,14 +80,6 @@ function fullRow(overrides = {}) {
 
 function content(row) {
   return { [FEED_NAME]: [row] };
-}
-
-function assertTypeError(fn, word) {
-  assert.throws(fn, (err) => {
-    assert.equal(err && err.name, 'TypeError', `throws a TypeError, got ${err && err.name}`);
-    assert.match(String(err.message), new RegExp(word), `message names ${word}`);
-    return true;
-  });
 }
 
 test('offer.js is a classic script with no module syntax', () => {
@@ -222,13 +214,26 @@ test('readOffer does not mutate its input and returns a new object each call', (
   assert.deepEqual(plain(first), plain(second));
 });
 
-test('readOffer throws a TypeError when dynamicContent is not an object', () => {
+// Decision (milestone 2, feature 4): readOffer never throws. A throw inside main.js's
+// whenReady callback would leave the banner blank; a missing feed reads as the empty
+// offer, which Banner.validateOffer then fills with defaults.
+function assertEmptyOffer(offer, label) {
+  assert.ok(isPlainObject(offer), `${label}: a plain object`);
+  assert.deepEqual(Object.keys(offer).sort(), [...OFFER_KEYS].sort(), `${label}: the nine keys, no badge`);
+  for (const key of OFFER_KEYS) assert.equal(offer[key], '', `${label}: ${key} is ""`);
+}
+
+test('readOffer returns the empty offer when dynamicContent is not an object', () => {
   for (const value of [undefined, null, 'Vela_Air_Offers', 3]) {
-    assertTypeError(() => readOffer(value), 'dynamicContent');
+    let offer;
+    assert.doesNotThrow(() => {
+      offer = readOffer(value);
+    }, String(value));
+    assertEmptyOffer(offer, String(value));
   }
 });
 
-test('readOffer throws a TypeError when the feed or row 0 is missing', () => {
+test('readOffer returns the empty offer when the feed or row 0 is missing', () => {
   const cases = [
     {},
     { [FEED_NAME]: null },
@@ -239,6 +244,35 @@ test('readOffer throws a TypeError when the feed or row 0 is missing', () => {
     { Other_Feed: [fullRow()] },
   ];
   for (const value of cases) {
-    assertTypeError(() => readOffer(value), FEED_NAME);
+    let offer;
+    assert.doesNotThrow(() => {
+      offer = readOffer(value);
+    }, JSON.stringify(value));
+    assertEmptyOffer(offer, JSON.stringify(value));
   }
+});
+
+test('readOffer returns a new empty offer each call', () => {
+  const { context } = loadOffer();
+  const first = context.Banner.readOffer({});
+  const second = context.Banner.readOffer({});
+  assert.notEqual(first, second);
+  first.headline = 'changed';
+  assert.equal(context.Banner.readOffer({}).headline, '');
+});
+
+test('readOffer passes the broken row through as read (no validation)', () => {
+  const ddc = loadFeedContent('?row=broken');
+  const offer = readOffer(ddc);
+  assert.deepEqual(plain(offer), {
+    originCity: 'London',
+    destinationCity: 'Paris',
+    headline: '',
+    priceText: '#N/A',
+    travelPeriod: 'Travel Feb to Apr 2027',
+    cta: '',
+    imageUrl: 'images/paris.svg',
+    backgroundColor: '#0B3D5',
+    exitUrl: '',
+  });
 });

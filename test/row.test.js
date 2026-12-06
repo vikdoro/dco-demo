@@ -73,13 +73,15 @@ test('row.js keeps an existing Banner namespace', () => {
   assert.equal(typeof context.Banner.selectRow, 'function');
 });
 
-test('the key table maps en, de and hu to sheet rows 0, 1 and 2, with en as the default', () => {
+test('the key table maps en, de, hu and broken to sheet rows 0, 1, 2 and 3, with en as the default', () => {
   const { Banner } = loadRow();
   assert.equal(typeof Banner.selectRow, 'function');
   assert.equal(typeof Banner.selectedRowFirst, 'function');
+  assert.deepEqual(Object.keys(Banner.ROW_KEYS), ['en', 'de', 'hu', 'broken']);
   assert.equal(Banner.ROW_KEYS.en, 0);
   assert.equal(Banner.ROW_KEYS.de, 1);
   assert.equal(Banner.ROW_KEYS.hu, 2);
+  assert.equal(Banner.ROW_KEYS.broken, 3, 'the deliberately broken test row (feature 4)');
   assert.equal(Banner.DEFAULT_ROW_KEY, 'en');
 });
 
@@ -136,6 +138,21 @@ test('selectRow: percent-encoded names and values are decoded', () => {
 
 test('selectRow: the value splits at the first = only', () => {
   assert.equal(picked('?row=de=1'), 0, '"de=1" is unknown');
+});
+
+test('selectRow: ?row=broken picks row 3, case-insensitively', () => {
+  const list = [{ _id: 0 }, { _id: 1 }, { _id: 2 }, { _id: 3 }];
+  assert.equal(picked('?row=broken', list), 3);
+  assert.equal(picked('?row=BROKEN', list), 3);
+  assert.equal(picked('?row=Broken&row=de', list), 3);
+});
+
+test('selectRow: ?row=broken with no fourth row falls back to EN', () => {
+  assert.equal(picked('?row=broken'), 0);
+});
+
+test('selectedRowFirst: ?row=broken gives [3, 0, 1, 2]', () => {
+  assert.deepEqual(order('?row=broken', [{ _id: 0 }, { _id: 1 }, { _id: 2 }, { _id: 3 }]), [3, 0, 1, 2]);
 });
 
 // --- selectRow: fallbacks to EN ---
@@ -220,10 +237,10 @@ test('selectRow: an array from another realm is accepted', () => {
 test('selectRow reads ROW_KEYS at call time: adding a key is a one-line table change', () => {
   const { Banner } = loadRow();
   const list = [{ _id: 0 }, { _id: 1 }, { _id: 2 }, { _id: 3 }];
-  assert.equal(Banner.selectRow('?row=broken', list)._id, 0, 'unknown before the key exists');
-  Banner.ROW_KEYS.broken = 3;
-  assert.equal(Banner.selectRow('?row=broken', list)._id, 3);
-  assert.equal(Banner.selectRow('?row=BROKEN', list)._id, 3);
+  assert.equal(Banner.selectRow('?row=fr', list)._id, 0, 'unknown before the key exists');
+  Banner.ROW_KEYS.fr = 3;
+  assert.equal(Banner.selectRow('?row=fr', list)._id, 3);
+  assert.equal(Banner.selectRow('?row=FR', list)._id, 3);
 });
 
 test('selectRow reads DEFAULT_ROW_KEY at call time', () => {
@@ -296,6 +313,7 @@ test('selectedRowFirst: rows that are not an array throw a TypeError', () => {
 test('selectedRowFirst reads ROW_KEYS at call time', () => {
   const { Banner } = loadRow();
   const list = [{ _id: 0 }, { _id: 1 }, { _id: 2 }, { _id: 3 }];
-  Banner.ROW_KEYS.broken = 3;
-  assert.deepEqual(Array.from(Banner.selectedRowFirst('?row=broken', list), (r) => r._id), [3, 0, 1, 2]);
+  assert.deepEqual(Array.from(Banner.selectedRowFirst('?row=fr', list), (r) => r._id), [0, 1, 2, 3], 'unknown before the key exists');
+  Banner.ROW_KEYS.fr = 3;
+  assert.deepEqual(Array.from(Banner.selectedRowFirst('?row=fr', list), (r) => r._id), [3, 0, 1, 2]);
 });

@@ -1,6 +1,8 @@
 // Writes an offer into the DOM under a root element, driven by data attributes
 // (data-text, data-src, data-bg) whose values are offer keys. An element with
-// data-text that also has data-optional is hidden while its text is empty.
+// data-text that also has data-optional is hidden while its text is empty. An
+// element with data-requires (space-separated offer keys) is hidden while any
+// of those values is not a non-empty string.
 var Banner = Banner || {};
 
 (function () {
@@ -25,13 +27,31 @@ var Banner = Banner || {};
       return typeof value === 'string' ? value : '';
     }
 
+    function missingRequired(el) {
+      var keys = el.getAttribute('data-requires');
+      if (keys === null) {
+        return null;
+      }
+      var list = keys.split(/\s+/);
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] !== '' && (typeof offer[list[i]] !== 'string' || offer[list[i]] === '')) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     function bind(el) {
+      var hide = missingRequired(el);
       var text = valueOf(el, 'data-text');
       if (text !== null) {
         el.textContent = text;
-        if (el.getAttribute('data-optional') !== null) {
-          el.hidden = text === '';
+        if (el.getAttribute('data-optional') !== null && text === '') {
+          hide = true;
         }
+      }
+      if (hide !== null || (text !== null && el.getAttribute('data-optional') !== null)) {
+        el.hidden = hide === true;
       }
       var src = valueOf(el, 'data-src');
       if (src !== null && src !== '') {
@@ -44,7 +64,7 @@ var Banner = Banner || {};
     }
 
     bind(root);
-    var elements = root.querySelectorAll('[data-text], [data-src], [data-bg]');
+    var elements = root.querySelectorAll('[data-text], [data-src], [data-bg], [data-requires]');
     for (var i = 0; i < elements.length; i++) {
       bind(elements[i]);
     }

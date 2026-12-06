@@ -1,5 +1,7 @@
 // Turns Studio's dynamicContent into a flat offer object for the banner code.
-// This is the only file that knows the feed's field names.
+// This is the only file that knows the feed's field names. It never throws and
+// does no validation: a missing feed or row 0 gives the empty offer (every key
+// ''), and odd values pass through as read for Banner.validateOffer to judge.
 var Banner = Banner || {};
 
 Banner.FEED_NAME = 'Vela_Air_Offers';
@@ -17,17 +19,25 @@ Banner.FEED_NAME = 'Vela_Air_Offers';
     return isObject(field) ? text(field.Url) : '';
   }
 
+  function emptyOffer() {
+    return {
+      originCity: '',
+      destinationCity: '',
+      headline: '',
+      priceText: '',
+      travelPeriod: '',
+      cta: '',
+      imageUrl: '',
+      backgroundColor: '',
+      exitUrl: ''
+    };
+  }
+
   Banner.readOffer = function (dynamicContent) {
-    if (!isObject(dynamicContent)) {
-      throw new TypeError('readOffer: dynamicContent must be an object');
-    }
-    var rows = dynamicContent[Banner.FEED_NAME];
-    if (!Array.isArray(rows)) {
-      throw new TypeError('readOffer: dynamicContent.' + Banner.FEED_NAME + ' must be an array');
-    }
-    var row = rows[0];
+    var rows = isObject(dynamicContent) ? dynamicContent[Banner.FEED_NAME] : null;
+    var row = Array.isArray(rows) ? rows[0] : null;
     if (!isObject(row)) {
-      throw new TypeError('readOffer: ' + Banner.FEED_NAME + ' has no row 0 object');
+      return emptyOffer();
     }
 
     var offer = {

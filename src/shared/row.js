@@ -3,7 +3,7 @@
 // Pure functions: they read only their arguments and the two settings below.
 var Banner = Banner || {};
 
-Banner.ROW_KEYS = { en: 0, de: 1, hu: 2 }; // ?row= value -> sheet index. Add a market or test row here.
+Banner.ROW_KEYS = { en: 0, de: 1, hu: 2, broken: 3 }; // ?row= value -> sheet index. Add a market or test row here.
 Banner.DEFAULT_ROW_KEY = 'en';
 
 (function () {

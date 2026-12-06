@@ -6,7 +6,7 @@
 // market's row ends up there.
 var devDynamicContent = {};
 
-devDynamicContent.Vela_Air_Offers = [{}, {}, {}];
+devDynamicContent.Vela_Air_Offers = [{}, {}, {}, {}];
 devDynamicContent.Vela_Air_Offers[0]._id = 0;
 devDynamicContent.Vela_Air_Offers[0].Origin_City = "London";
 devDynamicContent.Vela_Air_Offers[0].Destination_City = "Rome";
@@ -46,10 +46,24 @@ devDynamicContent.Vela_Air_Offers[2].Background_Color = "#1E4D3A";
 devDynamicContent.Vela_Air_Offers[2].Exit_URL = {};
 devDynamicContent.Vela_Air_Offers[2].Exit_URL.Url = "https://www.example.com/vela-air/offers/budapest-lisbon";
 devDynamicContent.Vela_Air_Offers[2].Badge = "";
+devDynamicContent.Vela_Air_Offers[3]._id = 3;
+devDynamicContent.Vela_Air_Offers[3].Origin_City = "London";
+devDynamicContent.Vela_Air_Offers[3].Destination_City = "Paris";
+devDynamicContent.Vela_Air_Offers[3].Headline = "";
+devDynamicContent.Vela_Air_Offers[3].Price_Text = "#N/A";
+devDynamicContent.Vela_Air_Offers[3].Travel_Period = "Travel Feb to Apr 2027";
+devDynamicContent.Vela_Air_Offers[3].CTA = " ";
+devDynamicContent.Vela_Air_Offers[3].Destination_Image = {};
+devDynamicContent.Vela_Air_Offers[3].Destination_Image.Url = "images/paris.svg";
+devDynamicContent.Vela_Air_Offers[3].Background_Color = "#0B3D5";
+devDynamicContent.Vela_Air_Offers[3].Exit_URL = {};
+devDynamicContent.Vela_Air_Offers[3].Exit_URL.Url = "";
+devDynamicContent.Vela_Air_Offers[3].Badge = "";
 
 // Demo only: in Studio the ad server picks the row for each viewer. Here the
-// banner page's ?row= parameter (en, de, hu; anything else gives EN) stands in
+// banner page's ?row= parameter (en, de, hu, broken; anything else gives EN) stands in
 // for that choice, and the chosen row is moved to index 0, the row the banner reads.
+// Row 3 is a deliberately broken test row: it shows what the validator does with a bad feed.
 devDynamicContent.Vela_Air_Offers = Banner.selectedRowFirst(window.location.search, devDynamicContent.Vela_Air_Offers);
 
 Enabler.setDevDynamicContent(devDynamicContent);

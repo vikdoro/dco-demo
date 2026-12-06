@@ -47,7 +47,7 @@ Done when:
 Depends on: 2.
 
 ## 4. Feed validation
-Status: todo
+Status: done
 
 A pure validation step turns whatever the feed holds into a presentable offer: a missing or empty field takes a safe default, and a bad row never throws.
 

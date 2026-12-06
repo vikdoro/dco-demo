@@ -74,6 +74,17 @@ function feedRows() {
   return loadFeed().context.devDynamicContent[FEED_NAME];
 }
 
+// The three market rows (EN, DE, HU), without the deliberately broken row 3 (feature 4).
+function marketRows() {
+  return feedRows().slice(0, 3);
+}
+
+const BROKEN_INDEX = 3;
+
+function brokenRow() {
+  return feedRows()[BROKEN_INDEX];
+}
+
 function row(market) {
   return feedRows()[MARKETS[market].index];
 }
@@ -116,7 +127,7 @@ test('feed.js is a classic ES5 script with no module syntax', () => {
 
 test('feed.js sets every field in Studio\'s generated style, one assignment per field per row', () => {
   const source = fs.readFileSync(FEED_FILE, 'utf8');
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     for (const field of FIELDS) {
       const target = URL_FIELDS.includes(field) ? `${field}.Url` : field;
       const pattern = new RegExp(
@@ -128,12 +139,12 @@ test('feed.js sets every field in Studio\'s generated style, one assignment per 
   }
 });
 
-test('feed.js defines a global devDynamicContent holding only the Vela_Air_Offers feed, with three rows', () => {
+test('feed.js defines a global devDynamicContent holding only the Vela_Air_Offers feed, with four rows', () => {
   const ddc = loadFeed().context.devDynamicContent;
   assert.ok(ddc && typeof ddc === 'object', 'devDynamicContent is a global object');
   assert.deepEqual(Object.keys(ddc), [FEED_NAME]);
   assert.ok(Array.isArray(ddc[FEED_NAME]), `${FEED_NAME} is an array`);
-  assert.equal(ddc[FEED_NAME].length, 3, 'EN, DE and HU rows');
+  assert.equal(ddc[FEED_NAME].length, 4, 'EN, DE, HU and the broken row');
 });
 
 test('feed.js passes devDynamicContent to Enabler.setDevDynamicContent once and calls nothing else', () => {
@@ -164,8 +175,8 @@ test('rows are EN London to Rome, DE Berlin to Barcelona, HU Budapest to Lisszab
   }
 });
 
-test('text fields are non-empty trimmed NFC strings in every row', () => {
-  feedRows().forEach((r, i) => {
+test('text fields are non-empty trimmed NFC strings in every market row', () => {
+  marketRows().forEach((r, i) => {
     for (const field of TEXT_FIELDS) {
       assert.equal(typeof r[field], 'string', `row ${i} ${field} is a string`);
       assert.notEqual(r[field], '', `row ${i} ${field} is not empty`);
@@ -176,8 +187,8 @@ test('text fields are non-empty trimmed NFC strings in every row', () => {
   });
 });
 
-test('Background_Color is a distinct six-digit hex colour dark enough for white text in every row', () => {
-  const colours = feedRows().map((r) => r.Background_Color);
+test('Background_Color is a distinct six-digit hex colour dark enough for white text in every market row', () => {
+  const colours = marketRows().map((r) => r.Background_Color);
   for (const colour of colours) {
     assert.match(colour, /^#[0-9A-Fa-f]{6}$/);
     // 4.5:1 against white means luminance <= 0.183.
@@ -186,20 +197,27 @@ test('Background_Color is a distinct six-digit hex colour dark enough for white 
   assert.equal(new Set(colours.map((c) => c.toLowerCase())).size, colours.length, 'each row has its own colour');
 });
 
-test('URL fields are objects holding only a non-empty Url string in every row', () => {
+test('URL fields are objects holding only a Url string in every row, the broken one too', () => {
   feedRows().forEach((r, i) => {
     for (const field of URL_FIELDS) {
       assert.ok(isPlainObject(r[field]), `row ${i} ${field} is a plain object`);
       assert.deepEqual(Object.keys(r[field]), ['Url'], `row ${i} ${field} has only Url`);
       assert.equal(typeof r[field].Url, 'string');
+    }
+  });
+});
+
+test('URL fields hold a non-empty, trimmed Url in every market row', () => {
+  marketRows().forEach((r, i) => {
+    for (const field of URL_FIELDS) {
       assert.notEqual(r[field].Url.trim(), '', `row ${i} ${field}.Url is not empty`);
       assert.equal(r[field].Url, r[field].Url.trim(), `row ${i} ${field}.Url is trimmed`);
     }
   });
 });
 
-test('Exit_URL is a distinct https example.com URL in every row', () => {
-  const urls = feedRows().map((r) => r.Exit_URL.Url);
+test('Exit_URL is a distinct https example.com URL in every market row', () => {
+  const urls = marketRows().map((r) => r.Exit_URL.Url);
   for (const href of urls) {
     const url = new URL(href);
     assert.equal(url.protocol, 'https:');
@@ -215,8 +233,8 @@ test('each row points Destination_Image.Url at its own scene, relative to the ba
   }
 });
 
-test('every row\'s scene exists where its feed URL points, under src/shared/', () => {
-  feedRows().forEach((r, i) => {
+test('every market row\'s scene exists where its feed URL points, under src/shared/', () => {
+  marketRows().forEach((r, i) => {
     const file = path.join(SHARED, r.Destination_Image.Url);
     assert.ok(fs.existsSync(file), `row ${i}: ${path.relative(ROOT, file)} exists`);
     assert.ok(fs.statSync(file).isFile());
@@ -272,10 +290,10 @@ function sceneFiles() {
     .sort();
 }
 
-test('src/shared/images holds exactly the three scenes the feed uses', () => {
+test('src/shared/images holds exactly the three scenes the market rows use', () => {
   // Copy into a host array: feedRows() comes from the vm context, and strict deepEqual
   // rejects an array built from another realm's Array.prototype.
-  const used = Array.from(feedRows(), (r) => path.basename(r.Destination_Image.Url)).sort();
+  const used = Array.from(marketRows(), (r) => path.basename(r.Destination_Image.Url)).sort();
   assert.deepEqual(sceneFiles(), used);
   assert.deepEqual(used, ['barcelona.svg', 'lisbon.svg', 'rome.svg']);
 });
@@ -352,16 +370,16 @@ test('feed.js picks the row through Banner.selectedRowFirst with the page\'s loc
 });
 
 test('with no query, ?row=en or an unknown value, Enabler gets the rows in sheet order', () => {
-  assert.deepEqual(servedIds(''), [0, 1, 2]);
-  assert.deepEqual(servedIds('?row=en'), [0, 1, 2]);
-  assert.deepEqual(servedIds('?row=xx'), [0, 1, 2]);
+  assert.deepEqual(servedIds(''), [0, 1, 2, 3]);
+  assert.deepEqual(servedIds('?row=en'), [0, 1, 2, 3]);
+  assert.deepEqual(servedIds('?row=xx'), [0, 1, 2, 3]);
 });
 
 test('?row=de puts the DE row first, ?row=hu the HU row, case-insensitively', () => {
-  assert.deepEqual(servedIds('?row=de'), [1, 0, 2]);
-  assert.deepEqual(servedIds('?row=DE'), [1, 0, 2]);
-  assert.deepEqual(servedIds('?row=hu'), [2, 0, 1]);
-  assert.deepEqual(servedIds('?utm_source=x&row=hu'), [2, 0, 1]);
+  assert.deepEqual(servedIds('?row=de'), [1, 0, 2, 3]);
+  assert.deepEqual(servedIds('?row=DE'), [1, 0, 2, 3]);
+  assert.deepEqual(servedIds('?row=hu'), [2, 0, 1, 3]);
+  assert.deepEqual(servedIds('?utm_source=x&row=hu'), [2, 0, 1, 3]);
 });
 
 test('with ?row=de, Enabler still gets the one devDynamicContent object, and row 0 is the untouched DE row', () => {
@@ -372,7 +390,7 @@ test('with ?row=de, Enabler still gets the one devDynamicContent object, and row
   assert.equal(calls[0].args[0], context.devDynamicContent, 'passes the same object');
   const ddc = context.devDynamicContent;
   assert.deepEqual(Object.keys(ddc), [FEED_NAME]);
-  assert.equal(ddc[FEED_NAME].length, 3, 'every row is still there');
+  assert.equal(ddc[FEED_NAME].length, 4, 'every row is still there');
   const first = ddc[FEED_NAME][0];
   assert.equal(first._id, 1, '_id keeps the sheet id');
   assert.equal(first.Origin_City, 'Berlin');
@@ -380,4 +398,44 @@ test('with ?row=de, Enabler still gets the one devDynamicContent object, and row
   for (const field of TEXT_FIELDS) assert.equal(first[field], plain[1][field], field);
   assert.equal(first.Destination_Image.Url, 'images/barcelona.svg');
   assert.equal(first.Exit_URL.Url, plain[1].Exit_URL.Url);
+});
+
+// --- the deliberately broken row (feature 4) ---
+
+test('row 3 is the broken row: a London to Paris offer with realistic sheet mistakes', () => {
+  const r = brokenRow();
+  assert.ok(isPlainObject(r));
+  assert.deepEqual(Object.keys(r).sort(), [...FIELDS].sort(), 'every column is present, as Studio sends them');
+  assert.equal(r._id, 3);
+  assert.equal(r.Origin_City, 'London');
+  assert.equal(r.Destination_City, 'Paris');
+  assert.equal(r.Headline, '', 'blank cell');
+  assert.equal(r.Price_Text, '#N/A', 'failed price lookup');
+  assert.equal(r.Travel_Period, 'Travel Feb to Apr 2027');
+  assert.equal(r.CTA, ' ', 'a cell holding only a space');
+  assert.deepEqual({ ...r.Destination_Image }, { Url: 'images/paris.svg' });
+  assert.equal(r.Background_Color, '#0B3D5', 'colour typo, one digit short');
+  assert.deepEqual({ ...r.Exit_URL }, { Url: '' }, 'blank exit cell');
+  assert.equal(r.Badge, '');
+});
+
+test('the broken row\'s scene does not exist, so it 404s in the browser', () => {
+  const file = path.join(SHARED, brokenRow().Destination_Image.Url);
+  assert.equal(fs.existsSync(file), false, `${path.relative(ROOT, file)} must not exist`);
+});
+
+test('?row=broken puts the broken row first, case-insensitively', () => {
+  assert.deepEqual(servedIds('?row=broken'), [3, 0, 1, 2]);
+  assert.deepEqual(servedIds('?row=BROKEN'), [3, 0, 1, 2]);
+});
+
+test('the demo-only ?row= comment names broken and says row 3 is a deliberately broken test row', () => {
+  const source = fs.readFileSync(FEED_FILE, 'utf8');
+  const comments = source
+    .split('\n')
+    .filter((l) => /^\s*\/\//.test(l))
+    .join('\n');
+  assert.match(comments, /en, de, hu, broken/, 'the value list names broken');
+  assert.match(comments, /broken/i);
+  assert.match(comments, /row 3|fourth row/i, 'the broken row is identified');
 });

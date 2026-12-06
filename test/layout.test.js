@@ -17,7 +17,7 @@ const ENABLER_URL = 'https://s0.2mdn.net/ads/studio/Enabler.js';
 const GSAP_URL = 'https://s0.2mdn.net/ads/studio/cached_libs/gsap_3.14.2_min.js';
 const EXTERNAL = [ENABLER_URL, GSAP_URL];
 
-const SCRIPTS = [ENABLER_URL, GSAP_URL, 'row.js', 'feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
+const SCRIPTS = [ENABLER_URL, GSAP_URL, 'row.js', 'feed.js', 'offer.js', 'validate.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
 const STYLESHEETS = ['banner.css', 'size.css'];
 const OFFER_KEYS = [
   'originCity',
@@ -152,6 +152,11 @@ test('binding attributes only name real offer keys', () => {
         assert.ok(OFFER_KEYS.includes(t.attrs[attr]), `${attr}="${t.attrs[attr]}" is an offer key`);
       }
     }
+    if ('data-requires' in t.attrs) {
+      const keys = t.attrs['data-requires'].trim().split(/\s+/);
+      assert.ok(keys.length >= 1 && keys[0] !== '', 'data-requires names at least one key');
+      for (const key of keys) assert.ok(OFFER_KEYS.includes(key), `data-requires names "${key}", an offer key`);
+    }
   }
 });
 
@@ -179,7 +184,8 @@ test('nothing the feed provides is hard-coded in the markup', () => {
     );
     if (row.Badge !== '') values.push(row.Badge);
   }
-  for (const value of values) {
+  // The broken row (feature 4) has empty cells; every string contains "", so skip them.
+  for (const value of values.filter((v) => v.trim() !== '')) {
     assert.ok(!html.includes(value.toLowerCase()), `index.html does not contain "${value}"`);
   }
   assert.doesNotMatch(html, /\sstyle\s*=/, 'no inline style attributes');
@@ -251,10 +257,39 @@ test('the badge sits inside #banner, after the scene, so it draws over it', () =
   assert.ok(at('badge') > at('scene'), 'after the scene');
 });
 
-test('data-optional appears only on the badge', () => {
+test('data-optional appears on the badge, price and period only', () => {
   const html = read(INDEX_FILE);
   const optional = tags(html).filter((t) => 'data-optional' in t.attrs);
-  assert.deepEqual(optional.map((t) => t.attrs['data-text']), ['badge']);
+  assert.deepEqual(optional.map((t) => t.attrs['data-text']).sort(), ['badge', 'priceText', 'travelPeriod']);
+});
+
+// --- feed validation (feature 4): hide rather than invent ---
+
+test('price and period are optional but not hidden in the markup', () => {
+  const html = read(INDEX_FILE);
+  for (const [cls, key] of [['price', 'priceText'], ['period', 'travelPeriod']]) {
+    const found = tags(html).filter((t) => t.attrs['data-text'] === key);
+    assert.equal(found.length, 1, `one element bound to ${key}`);
+    assert.equal(found[0].tag, 'p');
+    assert.match(found[0].attrs.class || '', new RegExp('(^|\\s)' + cls + '(\\s|$)'));
+    assert.equal(found[0].attrs['data-optional'], '', `${key}: data-optional, a boolean attribute`);
+    assert.equal('hidden' in found[0].attrs, false, `${key}: not hidden in the markup`);
+  }
+});
+
+test('the route pill requires both cities, and is the only element with data-requires', () => {
+  const html = read(INDEX_FILE);
+  const requiring = tags(html).filter((t) => 'data-requires' in t.attrs);
+  assert.equal(requiring.length, 1);
+  assert.equal(requiring[0].tag, 'p');
+  assert.match(requiring[0].attrs.class || '', /(^|\s)route(\s|$)/);
+  assert.deepEqual(requiring[0].attrs['data-requires'].trim().split(/\s+/), ['originCity', 'destinationCity']);
+  assert.equal('hidden' in requiring[0].attrs, false, 'not hidden in the markup');
+  assert.match(
+    html,
+    /<p class="route" data-requires="originCity destinationCity"><span data-text="originCity"><\/span> <span class="arrow" aria-hidden="true">→<\/span> <span data-text="destinationCity"><\/span><\/p>/,
+    'the route markup is otherwise unchanged',
+  );
 });
 
 test('banner.css hides any [hidden] element in the banner, and styles the badge size-neutrally', () => {

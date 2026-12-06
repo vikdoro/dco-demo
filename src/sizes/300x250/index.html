@@ -9,12 +9,12 @@
 <body>
   <div id="banner" class="banner" data-bg="backgroundColor">
     <img class="scene" data-src="imageUrl" alt="">
-    <p class="route"><span data-text="originCity"></span> <span class="arrow" aria-hidden="true">→</span> <span data-text="destinationCity"></span></p>
+    <p class="route" data-requires="originCity destinationCity"><span data-text="originCity"></span> <span class="arrow" aria-hidden="true">→</span> <span data-text="destinationCity"></span></p>
     <span class="logo">Vela Air</span>
     <span class="badge" data-text="badge" data-optional hidden></span>
     <h1 class="headline" data-text="headline"></h1>
-    <p class="price" data-text="priceText"></p>
-    <p class="period" data-text="travelPeriod"></p>
+    <p class="price" data-text="priceText" data-optional></p>
+    <p class="period" data-text="travelPeriod" data-optional></p>
     <span class="cta" data-text="cta"></span>
   </div>
   <script src="https://s0.2mdn.net/ads/studio/Enabler.js"></script>
@@ -22,6 +22,7 @@
   <script src="row.js"></script>
   <script src="feed.js"></script>
   <script src="offer.js"></script>
+  <script src="validate.js"></script>
   <script src="startup.js"></script>
   <script src="bind.js"></script>
   <script src="exit.js"></script>
