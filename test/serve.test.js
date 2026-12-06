@@ -576,3 +576,25 @@ test('server: HEAD / has headers and no body; POST / is 405', async () => {
     assert.equal((await request(port, 'POST', '/')).status, 405);
   });
 });
+
+// --- milestone 3, feature 7: the dev manifest carries no weights and dev serves no zips ------
+// Contract: zips and weights exist only in a build. The dev server's /manifest.js stays
+// manifestSource(listSizes(root)): entries are { size } only, so the page must treat a missing
+// bytes/zip as "no label, no link" (feature 8). /zips/ is not a dev route.
+
+test('server: the dev /manifest.js entries have a size only, no bytes or zip', async () => {
+  await withServer(ROOT, async (port) => {
+    const context = vm.createContext({});
+    vm.runInContext((await request(port, 'GET', '/manifest.js')).body.toString(), context);
+    const sizes = JSON.parse(JSON.stringify(context.DemoManifest)).sizes;
+    assert.deepEqual(sizes, [{ size: '300x250' }, { size: '300x600' }, { size: '728x90' }]);
+  });
+});
+
+test('server: /zips/<size>.zip is not served in dev', async () => {
+  await withServer(ROOT, async (port) => {
+    for (const url of ['/zips/300x250.zip', '/zips/', '/zips', '/300x250.zip']) {
+      assert.equal((await request(port, 'GET', url)).status, 404, `${url} -> 404`);
+    }
+  });
+});

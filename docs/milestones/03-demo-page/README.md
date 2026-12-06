@@ -88,7 +88,7 @@ Done when:
 Depends on: 3.
 
 ## 7. Zips and weight manifest
-Status: todo
+Status: done
 
 The build also writes a zip for each size and a small manifest listing each size's zipped weight in bytes, using only Node's built-ins.
 

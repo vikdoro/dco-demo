@@ -8,6 +8,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 
+const { readZip } = require('./read-zip.js');
+
 const ROOT = path.join(__dirname, '..');
 const BUILD_FILE = path.join(ROOT, 'build', 'build.js');
 // Every size under test (as in layout.test.js).
@@ -186,9 +188,11 @@ test('build.js exports listSizes, sizeFiles, buildSize and build', () => {
   }
 });
 
-test('build.js uses only Node built-ins', () => {
+// Milestone 3 feature 7: build.js may also require its own ./zip.js (itself built-ins only, see zip.test.js).
+test('build.js uses only Node built-ins (and its own ./zip.js)', () => {
   const source = fs.readFileSync(BUILD_FILE, 'utf8');
   for (const m of source.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+    if (m[1] === './zip.js') continue;
     assert.match(m[1], /^node:/, `require('${m[1]}') is a node: built-in`);
   }
 });
@@ -403,6 +407,7 @@ test('real build: a broken reference in the built folder is caught', () => {
   assert.ok(problems.some((p) => p.includes('outside.png')), 'css url() escaping caught');
 });
 
+// Milestone 3 feature 7: each line also names the size's zip and its exact weight in bytes.
 test('CLI: node build/build.js <outDir> builds every size there and exits 0', () => {
   const outDir = tmpDir('dco-cli-');
   const run = spawnSync(process.execPath, [BUILD_FILE, outDir], { cwd: ROOT, encoding: 'utf8' });
@@ -411,7 +416,9 @@ test('CLI: node build/build.js <outDir> builds every size there and exits 0', ()
   assert.equal(lines.length, SIZES.length, 'one line per size');
   for (const SIZE of SIZES) {
     const count = load().sizeFiles(ROOT, SIZE).size;
-    assert.ok(lines.some((l) => l.endsWith(SIZE + ': ' + count + ' files')), `a "${SIZE}: ${count} files" line`);
+    const bytes = fs.statSync(path.join(outDir, 'zips', SIZE + '.zip')).size;
+    const tail = SIZE + ': ' + count + ' files, ' + path.join(outDir, 'zips', SIZE + '.zip') + ': ' + bytes + ' bytes';
+    assert.ok(lines.some((l) => l.endsWith(tail)), `a "${tail}" line`);
     assert.ok(fs.statSync(path.join(outDir, SIZE, 'index.html')).isFile());
     assert.deepEqual(walk(path.join(outDir, SIZE)), [...load().sizeFiles(ROOT, SIZE).keys()]);
   }
@@ -425,7 +432,9 @@ test('build: files in a top-level dev/ folder are never copied', () => {
   write(root, 'dev/overflow-check.js', 'check script');
   const outDir = tmpDir('dco-build-out-');
   load().build({ root, outDir, sizes: ['a', 'b'] });
-  assert.deepEqual(walk(outDir).map((f) => f.split('/')[0]).filter((d, i, all) => all.indexOf(d) === i), ['a', 'b']);
+  // Milestone 3 feature 7: zips/ is the only other top-level entry.
+  assert.deepEqual(walk(outDir).map((f) => f.split('/')[0]).filter((d, i, all) => all.indexOf(d) === i), ['a', 'b', 'zips']);
+  assert.deepEqual(walk(path.join(outDir, 'zips')), ['a.zip', 'b.zip']);
   assert.deepEqual(walk(path.join(outDir, 'a')), A_FILES);
   assert.deepEqual(walk(path.join(outDir, 'b')), B_FILES);
   assert.deepEqual(walk(outDir).filter((f) => /check/.test(f)), []);
@@ -477,6 +486,11 @@ function rootFiles(dir) {
 
 function rootDirs(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+}
+
+// The manifest entry a built size should have (milestone 3 feature 7): its zip's real size on disk.
+function zipEntryOf(outDir, size) {
+  return { size, bytes: fs.statSync(path.join(outDir, 'zips', size + '.zip')).size, zip: 'zips/' + size + '.zip' };
 }
 
 test('build.js exports buildDemo and manifestSource', () => {
@@ -537,15 +551,16 @@ test('build: with a demo/ folder, the demo sits at the root of outDir next to th
   const results = load().build({ root, outDir });
   assert.deepEqual(results.map((r) => r.size), ['a', 'b']);
   assert.deepEqual(rootFiles(outDir), DEMO_ROOT_FILES);
-  assert.deepEqual(rootDirs(outDir), ['a', 'b']);
-  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [{ size: 'a' }, { size: 'b' }] });
+  // Milestone 3 feature 7: zips/ sits next to the size folders and each entry carries its weight.
+  assert.deepEqual(rootDirs(outDir), ['a', 'b', 'zips']);
+  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [zipEntryOf(outDir, 'a'), zipEntryOf(outDir, 'b')] });
 });
 
 test('build: the manifest lists exactly the sizes built', () => {
   const root = demoFixtureRoot();
   const outDir = tmpDir('dco-demo-out-');
   load().build({ root, outDir, sizes: ['b'] });
-  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [{ size: 'b' }] });
+  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [zipEntryOf(outDir, 'b')] });
 });
 
 test('build: without a demo/ folder nothing is written at the root of outDir', () => {
@@ -561,17 +576,19 @@ test('build: a size that fails to build stops the build before the demo is writt
   const outDir = tmpDir('dco-demo-out-');
   assert.throws(() => load().build({ root, outDir }), /noindex/);
   assert.deepEqual(rootFiles(outDir), []);
+  assert.ok(!fs.existsSync(path.join(outDir, 'zips')), 'no zips either');
 });
 
 test('real build: dist/ root holds exactly the demo files and manifest.js next to the size folders', () => {
   const outDir = tmpDir('dco-demo-real-');
   load().build({ root: ROOT, outDir });
   assert.deepEqual(rootFiles(outDir), DEMO_ROOT_FILES);
-  assert.deepEqual(rootDirs(outDir), [...SIZES].sort());
+  // Milestone 3 feature 7: plus zips/, and every manifest entry carries its zip and weight.
+  assert.deepEqual(rootDirs(outDir), [...SIZES].sort().concat('zips'));
   for (const name of DEMO_FILES) {
     assert.deepEqual(fs.readFileSync(path.join(outDir, name)), fs.readFileSync(path.join(ROOT, 'demo', name)), `${name} is demo/${name}`);
   }
-  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [...SIZES].sort().map((size) => ({ size })) });
+  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [...SIZES].sort().map((size) => zipEntryOf(outDir, size)) });
 });
 
 test('real build: nothing from src/ or dev/ is mixed into the demo files', () => {
@@ -624,4 +641,230 @@ test('real build: the page shows the default banner (London, 300x250) in an ifra
   assert.equal(frame.height, '250');
   assert.ok(frame.title && frame.title.trim().length > 0, 'the iframe has a title');
   assert.ok(fs.statSync(path.join(outDir, '300x250', 'index.html')).isFile(), 'the iframe points at a built size folder');
+});
+
+// --- zips and the weight manifest (milestone 3, feature 7) ----------------------------------
+// See docs/milestones/03-demo-page/07-zips-and-weight-manifest.md.
+
+// The zip's entries as { name -> Buffer }, checked by the independent reader.
+function zipFiles(file) {
+  return new Map(readZip(fs.readFileSync(file)).entries.map((e) => [e.name, e.data]));
+}
+
+// Asserts the zip holds exactly the files of dir, byte for byte, in sorted order.
+function assertZipIsFolder(file, dir) {
+  const files = zipFiles(file);
+  assert.deepEqual([...files.keys()], walk(dir), `${path.basename(file)} lists exactly the folder's files, sorted`);
+  for (const [name, data] of files) {
+    assert.deepEqual(data, fs.readFileSync(path.join(dir, ...name.split('/'))), `${name} is the built file`);
+  }
+}
+
+// Every path under dir, folders and files, as relative POSIX paths.
+function allPaths(dir, base = dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    out.push(path.relative(base, full).split(path.sep).join('/'));
+    if (entry.isDirectory()) out.push(...allPaths(full, base));
+  }
+  return out.sort();
+}
+
+function hasCommand(cmd, args) {
+  return !spawnSync(cmd, args, { encoding: 'utf8' }).error;
+}
+
+test('build.js exports buildZip', () => {
+  assert.equal(typeof load().buildZip, 'function');
+});
+
+test('manifestSource: entries may be { size, bytes, zip } objects; plain names still give { size }', () => {
+  const { manifestSource } = load();
+  const source = manifestSource([
+    { size: '300x250', bytes: 18927, zip: 'zips/300x250.zip' },
+    '728x90',
+    { size: '300x600' },
+  ]);
+  assert.doesNotMatch(source.replace(/\/\/.*$/gm, ''), /=>|\b(let|const|class)\s|`|\bexport\b|\bimport\b/, 'ES5 classic script');
+  const manifest = runManifest(source);
+  assert.deepEqual(manifest, { sizes: [{ size: '300x250', bytes: 18927, zip: 'zips/300x250.zip' }, { size: '728x90' }, { size: '300x600' }] });
+  assert.deepEqual(Object.keys(manifest.sizes[0]), ['size', 'bytes', 'zip'], 'key order size, bytes, zip');
+  assert.deepEqual(runManifest(manifestSource([{ size: 'a', bytes: 1, zip: 'zips/a.zip', dir: '/abs', files: ['x'] }])), { sizes: [{ size: 'a', bytes: 1, zip: 'zips/a.zip' }] }, 'other fields are not written');
+  assert.equal(manifestSource(['a', 'b']), manifestSource([{ size: 'a' }, { size: 'b' }]), 'a name and { size } give the same text');
+});
+
+test('buildZip zips the built folder as it is on disk into <outDir>/zips/<size>.zip and reports its size', () => {
+  const root = fixtureRoot();
+  const outDir = tmpDir('dco-zip-out-');
+  load().buildSize({ root, size: 'a', outDir });
+  fs.appendFileSync(path.join(outDir, 'a', 'feed.js'), ' changed after the build');
+  const result = load().buildZip({ outDir, size: 'a' });
+  const file = path.join(path.resolve(outDir), 'zips', 'a.zip');
+  assert.deepEqual(result, { size: 'a', path: file, zip: 'zips/a.zip', bytes: fs.statSync(file).size });
+  assert.deepEqual([...zipFiles(file).keys()], A_FILES);
+  assertZipIsFolder(file, path.join(outDir, 'a'));
+  assert.match(zipFiles(file).get('feed.js').toString(), /changed after the build/, 'read back from disk, not from src/');
+});
+
+test('buildZip: a missing size folder throws', () => {
+  const outDir = tmpDir('dco-zip-out-');
+  assert.throws(() => load().buildZip({ outDir, size: 'a' }), (err) => err.code === 'ENOENT' && err.message.includes(path.join(outDir, 'a')));
+  assert.ok(!fs.existsSync(path.join(outDir, 'zips', 'a.zip')), 'no zip written');
+});
+
+test('build: one zip per size in <outDir>/zips/, holding exactly the built folder, index.html at the zip root', () => {
+  const root = fixtureRoot();
+  const outDir = tmpDir('dco-zip-out-');
+  load().build({ root, outDir, sizes: ['a', 'b'] });
+  assert.deepEqual(walk(path.join(outDir, 'zips')), ['a.zip', 'b.zip']);
+  for (const size of ['a', 'b']) {
+    const file = path.join(outDir, 'zips', size + '.zip');
+    assertZipIsFolder(file, path.join(outDir, size));
+    assert.ok(zipFiles(file).has('index.html'), `${size}.zip has index.html at its root`);
+    for (const name of zipFiles(file).keys()) {
+      assert.ok(!name.startsWith(size + '/') && !name.startsWith('./') && !name.startsWith('/'), `${name}: no folder prefix`);
+    }
+  }
+});
+
+test('build: the result carries each zip path and weight, and the weight is the zip file size', () => {
+  const root = fixtureRoot();
+  const outDir = tmpDir('dco-zip-out-');
+  const results = load().build({ root, outDir, sizes: ['a', 'b'] });
+  for (const result of results) {
+    const file = path.join(path.resolve(outDir), 'zips', result.size + '.zip');
+    assert.equal(result.zip, file, `${result.size}: zip is the absolute zip path`);
+    assert.equal(result.bytes, fs.statSync(file).size, `${result.size}: bytes is the file size`);
+    assert.equal(result.dir, path.resolve(outDir, result.size), 'buildSize fields kept');
+    assert.deepEqual(result.files, walk(result.dir), 'buildSize fields kept');
+  }
+});
+
+test('build: zips are never inside a size folder, and a rebuild does not zip the previous zip', () => {
+  const root = demoFixtureRoot();
+  const outDir = tmpDir('dco-zip-out-');
+  load().build({ root, outDir });
+  const first = fs.readFileSync(path.join(outDir, 'zips', 'a.zip'));
+  load().build({ root, outDir });
+  for (const size of ['a', 'b']) {
+    assert.deepEqual(allPaths(path.join(outDir, size)).filter((p) => /zip/i.test(p)), [], `nothing zip-like inside ${size}/`);
+    for (const name of zipFiles(path.join(outDir, 'zips', size + '.zip')).keys()) {
+      assert.doesNotMatch(name, /\.zip$|manifest\.js/, `${size}.zip holds no zip and no manifest`);
+    }
+  }
+  assert.deepEqual(fs.readFileSync(path.join(outDir, 'zips', 'a.zip')), first, 'a rebuild gives the same bytes');
+});
+
+test('build: deterministic, two builds into different folders give byte-identical zips and manifests', () => {
+  const root = demoFixtureRoot();
+  const one = tmpDir('dco-zip-one-');
+  const two = tmpDir('dco-zip-two-');
+  load().build({ root, outDir: one });
+  load().build({ root, outDir: two });
+  for (const size of ['a', 'b']) {
+    assert.deepEqual(fs.readFileSync(path.join(two, 'zips', size + '.zip')), fs.readFileSync(path.join(one, 'zips', size + '.zip')), `${size}.zip`);
+  }
+  assert.equal(fs.readFileSync(path.join(two, 'manifest.js'), 'utf8'), fs.readFileSync(path.join(one, 'manifest.js'), 'utf8'));
+});
+
+test('build: zips/ is rebuilt from scratch (stale zips go); nothing else in outDir is deleted', () => {
+  const root = demoFixtureRoot();
+  const outDir = tmpDir('dco-zip-out-');
+  write(outDir, 'zips/old.zip', 'stale');
+  write(outDir, 'zips/notes.txt', 'stale');
+  write(outDir, 'keep.txt', 'not the build\'s');
+  write(outDir, 'old-size/index.html', 'not the build\'s');
+  load().build({ root, outDir, sizes: ['b'] });
+  assert.deepEqual(walk(path.join(outDir, 'zips')), ['b.zip'], 'only the zips of the sizes built');
+  assert.equal(fs.readFileSync(path.join(outDir, 'keep.txt'), 'utf8'), 'not the build\'s');
+  assert.equal(fs.readFileSync(path.join(outDir, 'old-size', 'index.html'), 'utf8'), 'not the build\'s');
+  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [zipEntryOf(outDir, 'b')] });
+});
+
+test('build: zips are written without a demo/ folder too (no manifest then)', () => {
+  const root = fixtureRoot();
+  const outDir = tmpDir('dco-zip-out-');
+  load().build({ root, outDir, sizes: ['a', 'b'] });
+  assert.deepEqual(rootDirs(outDir), ['a', 'b', 'zips']);
+  assert.deepEqual(rootFiles(outDir), []);
+});
+
+test('build: a size named "zips" is refused before anything is written', () => {
+  const root = demoFixtureRoot();
+  write(root, 'src/sizes/zips/index.html', 'a size called zips');
+  const outDir = tmpDir('dco-zip-out-');
+  assert.throws(() => load().build({ root, outDir }), /zips/);
+  assert.throws(() => load().build({ root, outDir, sizes: ['a', 'zips'] }), /zips/);
+  assert.deepEqual(allPaths(outDir), []);
+});
+
+test('real build: each zip holds exactly dist/<size>/, index.html at its root, and no Google-hosted library', () => {
+  const outDir = tmpDir('dco-zip-real-');
+  const results = load().build({ root: ROOT, outDir });
+  assert.deepEqual(results.map((r) => r.size), [...SIZES].sort());
+  for (const SIZE of SIZES) {
+    const file = path.join(outDir, 'zips', SIZE + '.zip');
+    assertZipIsFolder(file, path.join(outDir, SIZE));
+    const names = [...zipFiles(file).keys()];
+    assert.deepEqual(names, [...load().sizeFiles(ROOT, SIZE).keys()], `${SIZE}.zip holds what buildSize writes`);
+    assert.ok(names.includes('index.html'), 'index.html at the root of the zip (Studio needs it there)');
+    for (const name of names) {
+      assert.doesNotMatch(name, /gsap|tween|enabler|2mdn/i, `${name} is not a Google-hosted library`);
+    }
+    const html = zipFiles(file).get('index.html').toString('utf8');
+    assert.ok(htmlRefs(html).includes(ENABLER_URL) && htmlRefs(html).includes(GSAP_URL), 'the libraries are loaded by URL, not shipped');
+    const total = [...zipFiles(file).values()].reduce((sum, data) => sum + data.length, 0);
+    const result = results.find((r) => r.size === SIZE);
+    assert.equal(result.bytes, fs.statSync(file).size, 'the weight is the zip file size');
+    assert.ok(result.bytes < total, `${SIZE}: the zip (${result.bytes} bytes) is smaller than its files (${total} bytes)`);
+  }
+});
+
+test('real build: the manifest weight of each size equals its zip size on disk', () => {
+  const outDir = tmpDir('dco-zip-real-');
+  load().build({ root: ROOT, outDir });
+  const manifest = runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8'));
+  assert.deepEqual(manifest.sizes.map((s) => s.size), [...SIZES].sort());
+  for (const entry of manifest.sizes) {
+    assert.equal(entry.zip, 'zips/' + entry.size + '.zip', 'relative zip path, usable as a link from index.html');
+    assert.ok(Number.isInteger(entry.bytes) && entry.bytes > 0);
+    assert.equal(entry.bytes, fs.statSync(path.join(outDir, ...entry.zip.split('/'))).size, `${entry.size}: bytes = zip size`);
+  }
+});
+
+test('real build: standard unzip tests each zip and extracts it to the built folder, byte for byte', (t) => {
+  if (!hasCommand('unzip', ['-v'])) {
+    t.skip('unzip is not installed');
+    return;
+  }
+  const outDir = tmpDir('dco-zip-real-');
+  load().build({ root: ROOT, outDir });
+  for (const SIZE of SIZES) {
+    const file = path.join(outDir, 'zips', SIZE + '.zip');
+    const check = spawnSync('unzip', ['-t', file], { encoding: 'utf8' });
+    assert.equal(check.status, 0, check.stdout + check.stderr);
+    const list = spawnSync('unzip', ['-Z1', file], { encoding: 'utf8' });
+    assert.deepEqual(list.stdout.trim().split('\n').sort(), walk(path.join(outDir, SIZE)));
+    const out = tmpDir('dco-unzip-');
+    const extract = spawnSync('unzip', ['-q', file, '-d', out], { encoding: 'utf8' });
+    assert.equal(extract.status, 0, extract.stderr);
+    assert.deepEqual(walk(out), walk(path.join(outDir, SIZE)));
+    for (const rel of walk(out)) {
+      assert.deepEqual(fs.readFileSync(path.join(out, rel)), fs.readFileSync(path.join(outDir, SIZE, rel)), `${SIZE}/${rel}`);
+    }
+  }
+});
+
+test('CLI: the printed weights are the zip sizes on disk (what ls -l shows)', () => {
+  const outDir = tmpDir('dco-cli-');
+  const run = spawnSync(process.execPath, [BUILD_FILE, outDir], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const lines = run.stdout.trim().split('\n');
+  for (const line of lines) {
+    const m = /^(.+): (\d+) files, (.+\.zip): (\d+) bytes$/.exec(line);
+    assert.ok(m, `"${line}" has the form "<dir>: <n> files, <zip>: <bytes> bytes"`);
+    assert.equal(Number(m[4]), fs.statSync(m[3]).size, `${m[3]}: printed bytes = file size`);
+  }
+  assert.deepEqual(lines.map((l) => path.basename(/, (.+\.zip):/.exec(l)[1])), [...SIZES].sort().map((s) => s + '.zip'));
 });

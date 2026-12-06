@@ -5,9 +5,12 @@
 // the dev server (serve.js) uses. Files are copied byte for byte.
 // If <root>/demo/ exists it is copied to the root of <outDir>, next to the size folders, together
 // with a generated manifest.js listing the sizes built (the demo page's size list).
+// Each built folder is also zipped, deterministically, into <outDir>/zips/<size>.zip (build/zip.js);
+// the zip's byte size is the size's weight, recorded in manifest.js and printed by the CLI.
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { zipDir } = require('./zip.js');
 
 function isDirectory(dir) {
   try {
@@ -90,10 +93,35 @@ function buildSize(options) {
   return { size, dir, files: [...files.keys()] };
 }
 
-// The text of manifest.js: a classic script defining DemoManifest, one { size } entry per size.
+// Zips the built folder <outDir>/<size>/ (read back from disk) into <outDir>/zips/<size>.zip.
+function buildZip(options) {
+  const { size } = options;
+  const outDir = path.resolve(options.outDir);
+  const data = zipDir(path.resolve(outDir, size));
+  const file = path.join(outDir, 'zips', size + '.zip');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, data);
+  return { size, path: file, zip: 'zips/' + size + '.zip', bytes: fs.statSync(file).size };
+}
+
+// The text of manifest.js: a classic script defining DemoManifest, one entry per size.
+// An item is a size name or { size, bytes?, zip? }; only those keys are written.
 function manifestSource(sizes) {
+  const entries = sizes.map((item) => {
+    if (typeof item === 'string') {
+      return { size: item };
+    }
+    const entry = { size: item.size };
+    if (item.bytes !== undefined) {
+      entry.bytes = item.bytes;
+    }
+    if (item.zip !== undefined) {
+      entry.zip = item.zip;
+    }
+    return entry;
+  });
   return '// Written by build/build.js: the sizes built into this folder.\n' +
-    'var DemoManifest = ' + JSON.stringify({ sizes: sizes.map((size) => ({ size })) }, null, 2) + ';\n';
+    'var DemoManifest = ' + JSON.stringify({ sizes: entries }, null, 2) + ';\n';
 }
 
 // Copies the flat <root>/demo/ folder to <outDir> and writes <outDir>/manifest.js.
@@ -133,14 +161,28 @@ function build(options) {
   const root = options.root;
   const outDir = options.outDir || path.join(root, 'dist');
   const sizes = options.sizes || listSizes(root);
+  if (sizes.includes('zips')) {
+    throw new Error('Size name "zips" is reserved for ' + path.join(outDir, 'zips') + '/');
+  }
   const results = sizes.map((size) => buildSize({ root, size, outDir }));
+  // zips/ is the one folder the build owns: rebuilt from scratch so no stale zip survives.
+  fs.rmSync(path.resolve(outDir, 'zips'), { recursive: true, force: true });
+  for (const result of results) {
+    const zipped = buildZip({ outDir, size: result.size });
+    result.zip = zipped.path;
+    result.bytes = zipped.bytes;
+  }
   if (isDirectory(path.join(root, 'demo'))) {
-    buildDemo({ root, outDir, sizes });
+    buildDemo({
+      root,
+      outDir,
+      sizes: results.map((r) => ({ size: r.size, bytes: r.bytes, zip: 'zips/' + r.size + '.zip' })),
+    });
   }
   return results;
 }
 
-module.exports = { listSizes, sizeFiles, buildSize, buildDemo, manifestSource, build };
+module.exports = { listSizes, sizeFiles, buildSize, buildZip, buildDemo, manifestSource, build };
 
 if (require.main === module) {
   try {
@@ -149,7 +191,9 @@ if (require.main === module) {
     for (const result of build({ root, outDir })) {
       const relative = path.relative(process.cwd(), result.dir);
       const shown = relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative) ? relative : result.dir;
-      console.log(shown + ': ' + result.files.length + ' files');
+      const zipRelative = path.relative(process.cwd(), result.zip);
+      const zipShown = zipRelative !== '' && !zipRelative.startsWith('..') && !path.isAbsolute(zipRelative) ? zipRelative : result.zip;
+      console.log(shown + ': ' + result.files.length + ' files, ' + zipShown + ': ' + result.bytes + ' bytes');
     }
   } catch (err) {
     console.error(err.message);
