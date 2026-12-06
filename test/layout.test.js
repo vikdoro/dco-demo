@@ -14,7 +14,7 @@ const SHARED_CSS = path.join(SHARED, 'banner.css');
 const SIZE_CSS = path.join(SIZE_DIR, 'size.css');
 const ENABLER_URL = 'https://s0.2mdn.net/ads/studio/Enabler.js';
 
-const SCRIPTS = [ENABLER_URL, 'feed.js', 'offer.js', 'startup.js', 'bind.js', 'main.js'];
+const SCRIPTS = [ENABLER_URL, 'feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'main.js'];
 const STYLESHEETS = ['banner.css', 'size.css'];
 const OFFER_KEYS = [
   'originCity',
@@ -188,6 +188,11 @@ test('banner.css is size-neutral and hides the banner until it is ready', () => 
   assert.match(css, /visibility\s*:\s*hidden/);
   assert.match(css, /\.is-ready[^{]*\{[^}]*visibility\s*:\s*visible/);
   assert.match(css, /font-family\s*:[^;]*sans-serif/, 'system font stack');
+});
+
+test('banner.css shows the whole banner as clickable', () => {
+  const css = read(SHARED_CSS);
+  assert.match(css, /\.banner\s*\{[^}]*cursor\s*:\s*pointer/);
 });
 
 test('stylesheets load no fonts, imports or external resources', () => {

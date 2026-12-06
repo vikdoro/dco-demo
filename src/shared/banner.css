@@ -13,6 +13,7 @@ body {
   position: relative;
   overflow: hidden;
   visibility: hidden;
+  cursor: pointer;
   background: #1c2b36;
   color: #fff;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;

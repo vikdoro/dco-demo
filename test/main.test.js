@@ -10,7 +10,7 @@ const ROOT = path.join(__dirname, '..');
 const SHARED = path.join(ROOT, 'src', 'shared');
 const INDEX_FILE = path.join(ROOT, 'src', 'sizes', '300x250', 'index.html');
 const MAIN_FILE = path.join(SHARED, 'main.js');
-const SCRIPTS = ['feed.js', 'offer.js', 'startup.js', 'bind.js', 'main.js'];
+const SCRIPTS = ['feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'main.js'];
 
 const EVENTS = {
   INIT: 'test:studio-init',
@@ -28,6 +28,17 @@ function el(tag, attrs) {
     children: [],
     classes: [],
     classAdds: 0,
+    listeners: [],
+    log: [],
+    addEventListener(type, handler, options) {
+      this.log.push('addEventListener:' + type);
+      this.listeners.push({ type, handler, options });
+    },
+    dispatch(type) {
+      for (const l of this.listeners.slice()) {
+        if (l.type === type) l.handler.call(this, { type, preventDefault() {}, stopPropagation() {} });
+      }
+    },
     getAttribute(name) {
       return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null;
     },
@@ -58,6 +69,7 @@ function el(tag, attrs) {
   };
   node.classList = {
     add(name) {
+      node.log.push('classList.add:' + name);
       node.classAdds += 1;
       if (!node.classes.includes(name)) node.classes.push(name);
     },
@@ -117,7 +129,15 @@ function fakeEnabler(context, initial = {}) {
     [EVENTS.PAGE_LOADED]: 'pageLoaded',
     [EVENTS.VISIBLE]: 'visible',
   };
-  const Enabler = {
+  const exits = [];
+  // Like the real Enabler: an instance whose exitOverride lives on the prototype
+  // and needs `this` (a detached call throws).
+  function FakeEnabler() {}
+  FakeEnabler.prototype.exitOverride = function (id, url) {
+    if (!(this instanceof FakeEnabler)) throw new TypeError('exitOverride called without its Enabler');
+    exits.push(Array.prototype.slice.call(arguments));
+  };
+  const Enabler = Object.assign(new FakeEnabler(), {
     setDevDynamicContent(data) {
       devContent = data;
       if (state.initialized) context.dynamicContent = devContent;
@@ -128,13 +148,13 @@ function fakeEnabler(context, initial = {}) {
     addEventListener(type, handler) {
       (listeners[type] = listeners[type] || []).push(handler);
     },
-  };
+  });
   function fire(type) {
     state[stateKey[type]] = true;
     if (type === EVENTS.INIT) context.dynamicContent = devContent;
     for (const handler of (listeners[type] || []).slice()) handler({ type });
   }
-  return { Enabler, fire };
+  return { Enabler, fire, exits };
 }
 
 function feedRow() {
@@ -236,4 +256,27 @@ test('loading all banner scripts adds only Banner and devDynamicContent as globa
     .filter((k) => !['document', 'studio', 'Enabler'].includes(k))
     .sort();
   assert.deepEqual(added, ['Banner', 'devDynamicContent']);
+});
+
+test('before Enabler is ready, no click listener is attached', () => {
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: false });
+  assert.equal(b.root.listeners.length, 0);
+  assert.deepEqual(b.exits, []);
+});
+
+test('once ready, a click on the banner calls exitOverride once with "Exit" and the feed Exit_URL', () => {
+  const b = loadBanner();
+  b.fire(EVENTS.INIT);
+  b.fire(EVENTS.PAGE_LOADED);
+  b.fire(EVENTS.VISIBLE);
+  const clicks = b.root.listeners.filter((l) => l.type === 'click');
+  assert.equal(clicks.length, 1, 'one click listener on #banner');
+  assert.deepEqual(b.exits, [], 'no exit before a click');
+  b.root.dispatch('click');
+  assert.deepEqual(b.exits, [['Exit', feedRow().Exit_URL.Url]]);
+});
+
+test('the exit is attached before the banner is revealed', () => {
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: true });
+  assert.deepEqual(b.root.log, ['addEventListener:click', 'classList.add:is-ready']);
 });

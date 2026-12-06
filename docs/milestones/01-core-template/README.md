@@ -61,7 +61,7 @@ Done when:
 Depends on: 4.
 
 ## 6. Dynamic exit
-Status: todo
+Status: done
 
 A click anywhere on the banner calls `Enabler.exitOverride` with the feed's `Exit_URL`.
 
