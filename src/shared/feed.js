@@ -2,7 +2,7 @@
 // In Studio the ad server picks the row; locally Enabler serves this one.
 // Studio's snippet also calls Enabler.setProfileId; there is no real profile
 // here and Enabler's local mode works without it, so it is left out.
-// Row 0 is the row the banner shows; row selection (feature 2) decides which
+// Row 0 is the row the banner shows; the ?row= step at the bottom picks which
 // market's row ends up there.
 var devDynamicContent = {};
 
@@ -46,5 +46,10 @@ devDynamicContent.Vela_Air_Offers[2].Background_Color = "#1E4D3A";
 devDynamicContent.Vela_Air_Offers[2].Exit_URL = {};
 devDynamicContent.Vela_Air_Offers[2].Exit_URL.Url = "https://www.example.com/vela-air/offers/budapest-lisbon";
 devDynamicContent.Vela_Air_Offers[2].Badge = "";
+
+// Demo only: in Studio the ad server picks the row for each viewer. Here the
+// banner page's ?row= parameter (en, de, hu; anything else gives EN) stands in
+// for that choice, and the chosen row is moved to index 0, the row the banner reads.
+devDynamicContent.Vela_Air_Offers = Banner.selectedRowFirst(window.location.search, devDynamicContent.Vela_Air_Offers);
 
 Enabler.setDevDynamicContent(devDynamicContent);

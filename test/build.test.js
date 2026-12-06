@@ -140,10 +140,15 @@ function referenceProblems(dir, refs, from = '') {
   return problems;
 }
 
+// Row 0's image as the built page serves it with no query: row.js (if built) then feed.js.
 function feedImageUrl(dir) {
-  const context = vm.createContext({ Enabler: { setDevDynamicContent() {} } });
-  const file = path.join(dir, 'feed.js');
-  vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
+  const context = vm.createContext({ Enabler: { setDevDynamicContent() {} }, location: { search: '' } });
+  context.window = context;
+  for (const name of ['row.js', 'feed.js']) {
+    const file = path.join(dir, name);
+    if (name === 'row.js' && !fs.existsSync(file)) continue;
+    vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
+  }
   const feeds = context.devDynamicContent;
   const name = Object.keys(feeds)[0];
   return feeds[name][0].Destination_Image.Url;
@@ -346,7 +351,7 @@ test('real build: every shared and size file is copied, size wins, no dotfiles',
     const source = own.includes(rel) ? path.join(sizeDir, rel) : path.join(sharedDir, rel);
     assert.deepEqual(fs.readFileSync(path.join(dir, rel)), fs.readFileSync(source), `${rel} copied unchanged`);
   }
-  for (const rel of ['index.html', 'size.css', 'banner.css', 'feed.js', 'main.js', 'images/rome.svg']) {
+  for (const rel of ['index.html', 'size.css', 'banner.css', 'row.js', 'feed.js', 'main.js', 'images/rome.svg']) {
     assert.ok(expected.includes(rel), `${rel} is in the build`);
   }
 });

@@ -35,11 +35,14 @@ function readOffer(dynamicContent) {
   return loadOffer().context.Banner.readOffer(dynamicContent);
 }
 
-// Runs feed.js with a fake Enabler and returns the devDynamicContent it built.
+// Runs row.js then feed.js as the page does (no query string, window is the global)
+// with a fake Enabler, and returns the devDynamicContent it built.
 function loadFeedContent() {
-  const source = fs.readFileSync(FEED_FILE, 'utf8');
-  const context = vm.createContext({ Enabler: { setDevDynamicContent() {} } });
-  vm.runInContext(source, context, { filename: FEED_FILE });
+  const context = vm.createContext({ Enabler: { setDevDynamicContent() {} }, location: { search: '' } });
+  context.window = context;
+  for (const file of [path.join(path.dirname(FEED_FILE), 'row.js'), FEED_FILE]) {
+    vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
+  }
   return context.devDynamicContent;
 }
 

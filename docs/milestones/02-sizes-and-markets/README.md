@@ -24,7 +24,7 @@ Done when:
 Depends on: none (builds on milestone 1's feed).
 
 ## 2. Row selection
-Status: todo
+Status: done
 
 A pure function picks which feed row the banner shows, from a `?row=` query parameter in the demo only; the mock feed hands that row to Enabler as row 0.
 

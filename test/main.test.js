@@ -10,8 +10,8 @@ const ROOT = path.join(__dirname, '..');
 const SHARED = path.join(ROOT, 'src', 'shared');
 const INDEX_FILE = path.join(ROOT, 'src', 'sizes', '300x250', 'index.html');
 const MAIN_FILE = path.join(SHARED, 'main.js');
-const SCRIPTS = ['feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
-const BROWSER_GLOBALS = ['document', 'studio', 'Enabler', 'Image', 'setTimeout', 'clearTimeout', 'gsap'];
+const SCRIPTS = ['row.js', 'feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
+const BROWSER_GLOBALS = ['window', 'location', 'document', 'studio', 'Enabler', 'Image', 'setTimeout', 'clearTimeout', 'gsap'];
 
 const EVENTS = {
   INIT: 'test:studio-init',
@@ -248,15 +248,20 @@ function fakeGsap(root) {
   return { gsap, timelines };
 }
 
-function feedRow() {
-  const context = vm.createContext({ Enabler: { setDevDynamicContent() {} } });
-  const file = path.join(SHARED, 'feed.js');
-  vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
+// Row 0 as the feed serves it for this query string (row.js then feed.js, as the page loads them).
+function feedRow(search = '') {
+  const context = vm.createContext({ Enabler: { setDevDynamicContent() {} }, location: { search } });
+  context.window = context;
+  for (const name of ['row.js', 'feed.js']) {
+    const file = path.join(SHARED, name);
+    vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
+  }
   return context.devDynamicContent.Vela_Air_Offers[0];
 }
 
 // Loads every shared banner script, in page order, into one context.
 // options.gsap: false leaves the gsap global undefined (GSAP failed to load).
+// options.search: the page's location.search ('' or '?'-prefixed, still encoded); window is the global.
 function loadBanner(initial, options = {}) {
   const dom = fakeDocumentFromIndex();
   const images = fakeImages();
@@ -268,7 +273,9 @@ function loadBanner(initial, options = {}) {
     Image: images.Image,
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
+    location: { search: options.search === undefined ? '' : options.search },
   });
+  context.window = context;
   if (options.gsap !== false) context.gsap = g.gsap;
   const fake = fakeEnabler(context, initial);
   context.Enabler = fake.Enabler;
@@ -292,7 +299,11 @@ function startAll(b) {
 }
 
 function assertBoundEn(b) {
-  const row = feedRow();
+  assertBoundRow(b, feedRow());
+}
+
+// The banner shows this feed row: every text field, the scene and the background.
+function assertBoundRow(b, row) {
   const text = (key) => b.byKey('data-text', key).map((e) => e.textContent);
   for (const [key, field] of [
     ['originCity', 'Origin_City'],
@@ -494,4 +505,37 @@ test('if GSAP failed to load, the banner is still revealed in its static end fra
   assert.equal(b.timelines.length, 0);
   assert.equal(b.context.Banner.replay(), false);
   assert.equal(Object.prototype.hasOwnProperty.call(b.context, 'gsap'), false, 'no gsap stand-in is defined');
+});
+
+// --- row selection: ?row= on the banner's own URL (demo only) ---
+
+test('with ?row=de the DE row is bound, its scene preloaded, and a click exits to the DE URL', () => {
+  const b = loadBanner({}, { search: '?row=de' });
+  startAll(b);
+  const de = feedRow('?row=de');
+  assert.equal(de.Origin_City, 'Berlin', 'row 0 is the DE row');
+  assertBoundRow(b, de);
+  assert.equal(b.images.length, 1);
+  assert.equal(b.images[0].src, 'images/barcelona.svg');
+  fireImage(b, 'load');
+  assert.equal(b.root.classList.contains('is-ready'), true);
+  b.root.dispatch('click');
+  assert.deepEqual(b.exits, [['Exit', de.Exit_URL.Url]]);
+  assert.match(de.Exit_URL.Url, /berlin-barcelona/);
+});
+
+test('with ?row=hu the HU row is bound and the Lisbon scene preloaded', () => {
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: true }, { search: '?row=hu' });
+  const hu = feedRow('?row=hu');
+  assert.equal(hu.Origin_City, 'Budapest', 'row 0 is the HU row');
+  assertBoundRow(b, hu);
+  assert.equal(b.images[0].src, 'images/lisbon.svg');
+});
+
+test('with an unknown ?row= value the EN row is bound', () => {
+  for (const search of ['?row=nope', '?row=', '?row=%E0']) {
+    const b = loadBanner({ initialized: true, pageLoaded: true, visible: true }, { search });
+    assertBoundEn(b);
+    assert.equal(b.images[0].src, 'images/rome.svg', search);
+  }
 });

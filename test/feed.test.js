@@ -10,6 +10,7 @@ const ROOT = path.join(__dirname, '..');
 const SHARED = path.join(ROOT, 'src', 'shared');
 const IMAGES = path.join(SHARED, 'images');
 const FEED_FILE = path.join(SHARED, 'feed.js');
+const ROW_FILE = path.join(SHARED, 'row.js');
 const FEED_NAME = 'Vela_Air_Offers';
 
 const FIELDS = [
@@ -38,15 +39,18 @@ const TEXT_FIELDS = [
 const COPY_FIELDS = ['Headline', 'Price_Text', 'Travel_Period', 'CTA'];
 const URL_FIELDS = ['Destination_Image', 'Exit_URL'];
 
-// Row index -> market. Row 0 stays EN until row selection (feature 2) changes what Enabler gets.
+// Sheet row index -> market. With no ?row= query the feed keeps this order; row selection
+// (feature 2) moves the chosen row to index 0, see the ?row= tests at the end.
 const MARKETS = {
   en: { index: 0, origin: 'London', destination: 'Rome', image: 'images/rome.svg' },
   de: { index: 1, origin: 'Berlin', destination: 'Barcelona', image: 'images/barcelona.svg' },
   hu: { index: 2, origin: 'Budapest', destination: 'Lisszabon', image: 'images/lisbon.svg' },
 };
 
-// Runs feed.js as a classic browser script with a fake Enabler that records calls.
-function loadFeed() {
+// Runs row.js then feed.js as classic browser scripts, in page order, with a fake Enabler
+// that records calls. Like a browser, window is the global object itself and
+// location.search is '' or a '?'-prefixed, still-encoded query string.
+function loadFeed(search = '') {
   const source = fs.readFileSync(FEED_FILE, 'utf8');
   const calls = [];
   const Enabler = new Proxy(
@@ -59,7 +63,9 @@ function loadFeed() {
       },
     },
   );
-  const context = vm.createContext({ Enabler });
+  const context = vm.createContext({ Enabler, location: { search } });
+  context.window = context;
+  vm.runInContext(fs.readFileSync(ROW_FILE, 'utf8'), context, { filename: ROW_FILE });
   vm.runInContext(source, context, { filename: FEED_FILE });
   return { source, calls, context };
 }
@@ -314,4 +320,64 @@ test('the new scenes are not copies of the Rome scene', () => {
     if (!fs.existsSync(file)) assert.fail(`${name} is missing`);
     assert.notEqual(fs.readFileSync(file, 'utf8'), rome, `${name} differs from rome.svg`);
   }
+});
+
+// --- row selection (?row=, demo only) ---
+
+// Host-realm list of the _id order Enabler receives for this query string.
+function servedIds(search) {
+  const { calls } = loadFeed(search);
+  assert.equal(calls.length, 1, 'one Enabler call');
+  assert.equal(calls[0].name, 'setDevDynamicContent');
+  return Array.from(calls[0].args[0][FEED_NAME], (r) => r._id);
+}
+
+test('feed.js still ends with Studio\'s setDevDynamicContent line, below a demo-only ?row= comment', () => {
+  const source = fs.readFileSync(FEED_FILE, 'utf8');
+  const lines = source.trimEnd().split('\n');
+  assert.equal(lines[lines.length - 1], 'Enabler.setDevDynamicContent(devDynamicContent);', 'last line unchanged');
+  const comments = lines.filter((l) => /^\s*\/\//.test(l)).join('\n');
+  assert.match(comments, /demo[- ]only/i, 'a comment says the selection is demo-only');
+  assert.match(comments, /ad server/i, 'a comment says the ad server picks the row in Studio');
+  assert.match(comments, /\?row=/, 'a comment names the ?row= parameter');
+  assert.doesNotMatch(source, /feature 2/i, 'no stale "feature 2" note');
+});
+
+test('feed.js picks the row through Banner.selectedRowFirst with the page\'s location.search', () => {
+  const source = fs.readFileSync(FEED_FILE, 'utf8');
+  assert.match(
+    source,
+    /^devDynamicContent\.Vela_Air_Offers = Banner\.selectedRowFirst\(window\.location\.search, devDynamicContent\.Vela_Air_Offers\);$/m,
+  );
+});
+
+test('with no query, ?row=en or an unknown value, Enabler gets the rows in sheet order', () => {
+  assert.deepEqual(servedIds(''), [0, 1, 2]);
+  assert.deepEqual(servedIds('?row=en'), [0, 1, 2]);
+  assert.deepEqual(servedIds('?row=xx'), [0, 1, 2]);
+});
+
+test('?row=de puts the DE row first, ?row=hu the HU row, case-insensitively', () => {
+  assert.deepEqual(servedIds('?row=de'), [1, 0, 2]);
+  assert.deepEqual(servedIds('?row=DE'), [1, 0, 2]);
+  assert.deepEqual(servedIds('?row=hu'), [2, 0, 1]);
+  assert.deepEqual(servedIds('?utm_source=x&row=hu'), [2, 0, 1]);
+});
+
+test('with ?row=de, Enabler still gets the one devDynamicContent object, and row 0 is the untouched DE row', () => {
+  const plain = feedRows();
+  const { calls, context } = loadFeed('?row=de');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].args.length, 1);
+  assert.equal(calls[0].args[0], context.devDynamicContent, 'passes the same object');
+  const ddc = context.devDynamicContent;
+  assert.deepEqual(Object.keys(ddc), [FEED_NAME]);
+  assert.equal(ddc[FEED_NAME].length, 3, 'every row is still there');
+  const first = ddc[FEED_NAME][0];
+  assert.equal(first._id, 1, '_id keeps the sheet id');
+  assert.equal(first.Origin_City, 'Berlin');
+  assert.deepEqual(Object.keys(first).sort(), [...FIELDS].sort());
+  for (const field of TEXT_FIELDS) assert.equal(first[field], plain[1][field], field);
+  assert.equal(first.Destination_Image.Url, 'images/barcelona.svg');
+  assert.equal(first.Exit_URL.Url, plain[1].Exit_URL.Url);
 });

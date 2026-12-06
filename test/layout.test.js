@@ -17,7 +17,7 @@ const ENABLER_URL = 'https://s0.2mdn.net/ads/studio/Enabler.js';
 const GSAP_URL = 'https://s0.2mdn.net/ads/studio/cached_libs/gsap_3.14.2_min.js';
 const EXTERNAL = [ENABLER_URL, GSAP_URL];
 
-const SCRIPTS = [ENABLER_URL, GSAP_URL, 'feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
+const SCRIPTS = [ENABLER_URL, GSAP_URL, 'row.js', 'feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
 const STYLESHEETS = ['banner.css', 'size.css'];
 const OFFER_KEYS = [
   'originCity',
@@ -61,10 +61,14 @@ function resolveLocal(ref) {
   return null;
 }
 
+// Runs row.js then feed.js as the page does, with no query string: every row, in sheet order.
 function feedRows() {
-  const context = vm.createContext({ Enabler: { setDevDynamicContent() {} } });
-  const file = path.join(SHARED, 'feed.js');
-  vm.runInContext(read(file), context, { filename: file });
+  const context = vm.createContext({ Enabler: { setDevDynamicContent() {} }, location: { search: '' } });
+  context.window = context;
+  for (const name of ['row.js', 'feed.js']) {
+    const file = path.join(SHARED, name);
+    vm.runInContext(read(file), context, { filename: file });
+  }
   return context.devDynamicContent.Vela_Air_Offers;
 }
 

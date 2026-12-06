@@ -151,6 +151,7 @@ test('server: serves the 300x250 source with shared files beside it', async () =
       ['/300x250/index.html', 'src/sizes/300x250/index.html', /^text\/html; charset=utf-8$/],
       ['/300x250/size.css', 'src/sizes/300x250/size.css', /^text\/css; charset=utf-8$/],
       ['/300x250/banner.css', 'src/shared/banner.css', /^text\/css; charset=utf-8$/],
+      ['/300x250/row.js', 'src/shared/row.js', /^text\/javascript; charset=utf-8$/],
       ['/300x250/feed.js', 'src/shared/feed.js', /^text\/javascript; charset=utf-8$/],
       ['/300x250/main.js', 'src/shared/main.js', /^text\/javascript; charset=utf-8$/],
       ['/300x250/images/rome.svg', 'src/shared/images/rome.svg', /^image\/svg\+xml$/],
@@ -161,6 +162,17 @@ test('server: serves the 300x250 source with shared files beside it', async () =
       assert.match(res.headers['content-type'], type, `${url} content type`);
       assert.equal(res.headers['cache-control'], 'no-store', `${url} no-store`);
       assert.deepEqual(res.body, fs.readFileSync(path.join(ROOT, file)), `${url} serves ${file}`);
+    }
+  });
+});
+
+test('server: a ?row= query on the size page still serves its index.html', async () => {
+  await withServer(ROOT, async (port) => {
+    const index = fs.readFileSync(path.join(ROOT, 'src', 'sizes', '300x250', 'index.html'));
+    for (const url of ['/300x250/?row=de', '/300x250/?row=hu', '/300x250/?row=xx&foo=1', '/300x250/index.html?row=de']) {
+      const res = await request(port, 'GET', url);
+      assert.equal(res.status, 200, `${url} -> 200`);
+      assert.deepEqual(res.body, index, `${url} serves index.html`);
     }
   });
 });
