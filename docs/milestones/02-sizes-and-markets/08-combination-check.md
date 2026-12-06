@@ -54,12 +54,14 @@ Problem shape: `{ element: string, reason: 'text-overflow' | 'outside-banner' | 
 - `clean`: `ready && overflow.length === 0 && fitProblems !== null && fitProblems.length === 0`. Offer problems never make a result unclean: the broken row has five by design.
 
 **`DevCheck.parseSizes(html)`** → the sizes linked from the dev server's `/` listing: each `href="/<digits>x<digits>/"` in order, each once. Other links (e.g. `/dev/check.html`) are ignored.
+(Milestone 3 feature 1 replaced parseSizes with DevCheck.manifestSizes, reading /manifest.js, when / became the demo page.)
 
 **`DevCheck.combinations(sizes, rows)`** → size-major list of `{ size, row, url: '/' + size + '/?row=' + encodeURIComponent(row) }`.
 
 **`DevCheck.runAll(options)`** (browser only, not unit-tested; `options = { frame, status, table }` elements):
 1. `results = []`, exposed as `window.DevCheckResults`.
 2. GET `/` (XMLHttpRequest), `sizes = parseSizes(responseText)`.
+   (Milestone 3 feature 1: now loads `/manifest.js` as a script and reads `DevCheck.manifestSizes(window.DemoManifest)`; `/` is the demo page.)
 3. Load `/<sizes[0]>/row.js` as a `<script>` into the check page; `rows = Object.keys(Banner.ROW_KEYS)` (`en, de, hu, broken`). Nothing about sizes or rows is hard-coded.
 4. For each combination in turn: set the iframe's `width`/`height` from the size name, set `frame.onload`, then `frame.src = url`. On load, poll every 100 ms until `#banner` has `is-ready` or 15 s have passed since the src was set; then wait `Banner.timelineDuration(Banner.FRAMES) * 1000 + 500` ms (8.1 s + 0.5 s today; 0 when not ready or the functions are missing), then `checkBanner(frame.contentWindow)`. Push `{ size, row, result }`, append a table row, go on.
 5. Status text while running: `Checking <size> <row> (<n> of <total>)…`; at the end `Done: <total> combinations, <k> with problems.` and `data-done="true"` on `<body>`.

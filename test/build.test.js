@@ -445,3 +445,183 @@ test('build: the real dist/ holds no dev file and no reference to the check', ()
     assert.doesNotMatch(body, /DevCheck|overflow-check|\/dev\//, `${file} does not mention the dev check`);
   }
 });
+
+// --- the demo page (milestone 3, feature 1): demo/ is copied to the root of dist/ ---------
+
+const DEMO_FILES = ['demo.css', 'demo.js', 'index.html'];
+const DEMO_ROOT_FILES = ['demo.css', 'demo.js', 'index.html', 'manifest.js'];
+
+// Fixture root plus a demo/ folder shaped like the real one.
+function demoFixtureRoot() {
+  const root = fixtureRoot();
+  fs.rmSync(path.join(root, 'src', 'sizes', 'noindex'), { recursive: true });
+  write(root, 'demo/index.html', 'demo index');
+  write(root, 'demo/demo.js', 'demo script');
+  write(root, 'demo/demo.css', 'demo style');
+  write(root, 'demo/.DS_Store', 'junk');
+  return root;
+}
+
+// Runs a manifest.js source as a classic script in a bare context and returns its DemoManifest.
+function runManifest(source) {
+  const context = vm.createContext({});
+  vm.runInContext(source, context, { filename: 'manifest.js' });
+  assert.deepEqual(Object.keys(context), ['DemoManifest'], 'manifest.js defines only DemoManifest');
+  return JSON.parse(JSON.stringify(context.DemoManifest));
+}
+
+// Files directly in dir (no subfolders), sorted.
+function rootFiles(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name).sort();
+}
+
+function rootDirs(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+}
+
+test('build.js exports buildDemo and manifestSource', () => {
+  const mod = load();
+  assert.equal(typeof mod.buildDemo, 'function');
+  assert.equal(typeof mod.manifestSource, 'function');
+});
+
+test('manifestSource: a classic script defining DemoManifest with the given sizes, in order', () => {
+  const { manifestSource } = load();
+  const source = manifestSource(['300x250', '728x90', '300x600']);
+  assert.equal(typeof source, 'string');
+  assert.ok(source.endsWith('\n'));
+  assert.doesNotMatch(source.replace(/\/\/.*$/gm, ''), /=>|\b(let|const|class)\s|`|\bexport\b|\bimport\b/, 'ES5 classic script');
+  assert.deepEqual(runManifest(source), { sizes: [{ size: '300x250' }, { size: '728x90' }, { size: '300x600' }] });
+  assert.deepEqual(runManifest(manifestSource([])), { sizes: [] });
+});
+
+test('buildDemo copies demo/ flat to the root of outDir, byte for byte, and writes manifest.js for the given sizes', () => {
+  const root = demoFixtureRoot();
+  const outDir = tmpDir('dco-demo-out-');
+  const result = load().buildDemo({ root, outDir, sizes: ['a', 'b'] });
+  assert.equal(result.dir, path.resolve(outDir));
+  assert.deepEqual(result.files, DEMO_ROOT_FILES);
+  assert.deepEqual(walk(outDir), DEMO_ROOT_FILES, 'no dotfiles, nothing else');
+  for (const name of DEMO_FILES) {
+    assert.deepEqual(fs.readFileSync(path.join(outDir, name)), fs.readFileSync(path.join(root, 'demo', name)), `${name} copied unchanged`);
+  }
+  assert.equal(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8'), load().manifestSource(['a', 'b']));
+});
+
+test('buildDemo leaves the size folders alone', () => {
+  const root = demoFixtureRoot();
+  const outDir = tmpDir('dco-demo-out-');
+  load().buildSize({ root, size: 'a', outDir });
+  load().buildDemo({ root, outDir, sizes: ['a'] });
+  assert.deepEqual(walk(path.join(outDir, 'a')), A_FILES);
+});
+
+test('buildDemo: no demo/index.html, a demo/manifest.js or a subfolder in demo/ throws and writes nothing', () => {
+  const cases = [
+    ['no index', (root) => fs.rmSync(path.join(root, 'demo', 'index.html')), /index\.html/],
+    ['manifest in demo/', (root) => write(root, 'demo/manifest.js', 'stale'), /manifest\.js/],
+    ['subfolder', (root) => write(root, 'demo/images/x.svg', '<svg/>'), /images/],
+  ];
+  for (const [name, change, message] of cases) {
+    const root = demoFixtureRoot();
+    change(root);
+    const outDir = tmpDir('dco-demo-out-');
+    assert.throws(() => load().buildDemo({ root, outDir, sizes: ['a'] }), message, name);
+    assert.deepEqual(walk(outDir), [], `${name}: nothing written`);
+  }
+});
+
+test('build: with a demo/ folder, the demo sits at the root of outDir next to the size folders; the result is still one entry per size', () => {
+  const root = demoFixtureRoot();
+  const outDir = tmpDir('dco-demo-out-');
+  const results = load().build({ root, outDir });
+  assert.deepEqual(results.map((r) => r.size), ['a', 'b']);
+  assert.deepEqual(rootFiles(outDir), DEMO_ROOT_FILES);
+  assert.deepEqual(rootDirs(outDir), ['a', 'b']);
+  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [{ size: 'a' }, { size: 'b' }] });
+});
+
+test('build: the manifest lists exactly the sizes built', () => {
+  const root = demoFixtureRoot();
+  const outDir = tmpDir('dco-demo-out-');
+  load().build({ root, outDir, sizes: ['b'] });
+  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [{ size: 'b' }] });
+});
+
+test('build: without a demo/ folder nothing is written at the root of outDir', () => {
+  const root = fixtureRoot();
+  const outDir = tmpDir('dco-demo-out-');
+  load().build({ root, outDir, sizes: ['a', 'b'] });
+  assert.deepEqual(rootFiles(outDir), []);
+});
+
+test('build: a size that fails to build stops the build before the demo is written', () => {
+  const root = demoFixtureRoot();
+  write(root, 'src/sizes/noindex/size.css', 'no index');
+  const outDir = tmpDir('dco-demo-out-');
+  assert.throws(() => load().build({ root, outDir }), /noindex/);
+  assert.deepEqual(rootFiles(outDir), []);
+});
+
+test('real build: dist/ root holds exactly the demo files and manifest.js next to the size folders', () => {
+  const outDir = tmpDir('dco-demo-real-');
+  load().build({ root: ROOT, outDir });
+  assert.deepEqual(rootFiles(outDir), DEMO_ROOT_FILES);
+  assert.deepEqual(rootDirs(outDir), [...SIZES].sort());
+  for (const name of DEMO_FILES) {
+    assert.deepEqual(fs.readFileSync(path.join(outDir, name)), fs.readFileSync(path.join(ROOT, 'demo', name)), `${name} is demo/${name}`);
+  }
+  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [...SIZES].sort().map((size) => ({ size })) });
+});
+
+test('real build: nothing from src/ or dev/ is mixed into the demo files', () => {
+  const outDir = tmpDir('dco-demo-real-');
+  load().build({ root: ROOT, outDir });
+  const others = [...walk(path.join(ROOT, 'src')).map((f) => path.join(ROOT, 'src', f)), ...walk(path.join(ROOT, 'dev')).map((f) => path.join(ROOT, 'dev', f))];
+  assert.ok(others.length > 10);
+  const otherNames = new Set(others.map((f) => path.basename(f)).filter((n) => n !== 'index.html'));
+  for (const name of rootFiles(outDir)) {
+    assert.ok(!otherNames.has(name), `${name} is not named like a src/ or dev/ file`);
+    const body = fs.readFileSync(path.join(outDir, name));
+    for (const other of others) {
+      assert.notDeepEqual(body, fs.readFileSync(other), `${name} is not a copy of ${path.relative(ROOT, other)}`);
+    }
+  }
+});
+
+test('real build: the demo page holds no banner code and links only relatively', () => {
+  const outDir = tmpDir('dco-demo-real-');
+  load().build({ root: ROOT, outDir });
+  const html = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8');
+  const scripts = [...html.matchAll(/<script\b([^>]*)>/g)].map((m) => parseAttrs(m[1]).src);
+  assert.deepEqual(scripts, ['manifest.js', 'demo.js'], 'only the manifest and the demo script, no inline scripts');
+  const styles = [...html.matchAll(/<link\b([^>]*)>/g)].map((m) => parseAttrs(m[1])).filter((a) => a.rel === 'stylesheet').map((a) => a.href);
+  assert.deepEqual(styles, ['demo.css']);
+  assert.doesNotMatch(html, /<style\b/, 'no inline styles');
+  const sharedNames = walk(path.join(ROOT, 'src', 'shared')).filter((f) => /\.(js|css)$/.test(f));
+  assert.ok(sharedNames.includes('main.js') && sharedNames.includes('banner.css'));
+  for (const ref of htmlRefs(html)) {
+    assert.doesNotMatch(ref, /^[a-z][a-z0-9+.-]*:|^\/\/|^\//i, `${ref} is relative`);
+    assert.ok(!sharedNames.includes(ref.split(/[?#]/)[0]), `${ref} is not a shared banner file`);
+    assert.doesNotThrow(() => decodeURIComponent(ref), `${ref} has no malformed encoding`);
+  }
+  for (const name of rootFiles(outDir)) {
+    const body = fs.readFileSync(path.join(outDir, name), 'utf8');
+    assert.doesNotMatch(body, /Enabler\.js|2mdn\.net|gsap|TweenMax|TweenLite|setDevDynamicContent|devDynamicContent/i, `${name} holds no Enabler, GSAP or feed code`);
+    assert.doesNotMatch(body, /\bvar\s+Banner\b|(^|[^.\w])Banner\s*=(?!=)|\bBanner\.\w+\s*=(?!=)/m, `${name} never defines Banner`);
+  }
+});
+
+test('real build: the page shows the default banner (London, 300x250) in an iframe with a relative URL', () => {
+  const outDir = tmpDir('dco-demo-real-');
+  load().build({ root: ROOT, outDir });
+  const html = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8');
+  const frames = [...html.matchAll(/<iframe\b([^>]*)>/g)].map((m) => parseAttrs(m[1]));
+  assert.equal(frames.length, 1, 'one banner iframe');
+  const frame = frames[0];
+  assert.equal(frame.src, '300x250/?row=en');
+  assert.equal(frame.width, '300');
+  assert.equal(frame.height, '250');
+  assert.ok(frame.title && frame.title.trim().length > 0, 'the iframe has a title');
+  assert.ok(fs.statSync(path.join(outDir, '300x250', 'index.html')).isFile(), 'the iframe points at a built size folder');
+});

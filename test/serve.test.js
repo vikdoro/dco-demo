@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
+const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
 const SERVE_FILE = path.join(ROOT, 'build', 'serve.js');
@@ -127,12 +128,13 @@ test('resolveFile: paths escaping the size and shared folders give null', () => 
   }
 });
 
-test('server: / lists the sizes', async () => {
+// Milestone 3 feature 1: / is the demo page (demo/index.html), no longer a size listing.
+test('server: / serves demo/index.html byte for byte', async () => {
   await withServer(ROOT, async (port) => {
     const res = await request(port, 'GET', '/');
     assert.equal(res.status, 200);
     assert.match(res.headers['content-type'], /^text\/html/);
-    assert.match(res.body.toString(), /href="\/300x250\/"/);
+    assert.deepEqual(res.body, fs.readFileSync(path.join(ROOT, 'demo', 'index.html')));
   });
 });
 
@@ -270,7 +272,7 @@ test('server: imageDelayMs delays successful image responses only, bytes unchang
       ['/a/size.css', 200],
       ['/a/images/missing.svg', 404],
       ['/a', 301],
-      ['/', 200],
+      ['/manifest.js', 200], // was '/' (the old listing); this fixture has no demo/ folder, so / is 404 now
     ]) {
       const { res, ms } = await timed(port, 'GET', url);
       assert.equal(res.status, status, `${url} -> ${status}`);
@@ -293,11 +295,11 @@ test('CLI: a bad IMAGE_DELAY_MS exits 1 with a message', () => {
 // --- the 728x90 and 300x600 sizes (features 6 and 7): served like 300x250, with no server change ---
 
 for (const size of ['728x90', '300x600']) {
-  test(`server: / lists every size, ${size} included`, async () => {
+  test(`server: /manifest.js lists every size, ${size} included`, async () => {
     await withServer(ROOT, async (port) => {
-      const body = (await request(port, 'GET', '/')).body.toString();
-      assert.match(body, /href="\/300x250\/"/);
-      assert.match(body, new RegExp(`href="/${size}/"`));
+      const sizes = manifestSizes((await request(port, 'GET', '/manifest.js')).body.toString());
+      assert.ok(sizes.includes('300x250'));
+      assert.ok(sizes.includes(size));
     });
   });
 
@@ -444,9 +446,133 @@ test('server: /dev/ is the dev route even if a size folder is called dev', async
   });
 });
 
-test('server: / links to the combination check page', async () => {
+// The demo page is the same in dev and in dist/, so it cannot link to the dev-only check;
+// the check is reached by its URL.
+test('server: / does not link to the dev check, which is still served at /dev/check.html', async () => {
   await withServer(ROOT, async (port) => {
     const body = (await request(port, 'GET', '/')).body.toString();
-    assert.match(body, /<a href="\/dev\/check\.html">Combination check<\/a>/);
+    assert.doesNotMatch(body, /\/dev\/|check\.html/);
+    assert.equal((await request(port, 'GET', '/dev/check.html')).status, 200);
+  });
+});
+
+// --- the demo page at / (milestone 3, feature 1) -------------------------------------------
+
+function demoFixtureRoot() {
+  const root = fixtureRoot();
+  const write = (rel, body) => {
+    const file = path.join(root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+  };
+  write('demo/index.html', 'demo index');
+  write('demo/demo.js', 'demo script');
+  write('demo/demo.css', 'demo style');
+  write('demo/.hidden.js', 'hidden');
+  write('demo/sub/x.js', 'nested');
+  return root;
+}
+
+// The size names in a manifest.js body.
+function manifestSizes(source) {
+  const context = vm.createContext({});
+  vm.runInContext(source, context);
+  return JSON.parse(JSON.stringify(context.DemoManifest)).sizes.map((s) => s.size);
+}
+
+test('serve.js exports resolveDemoFile', () => {
+  assert.equal(typeof load().resolveDemoFile, 'function');
+});
+
+test('resolveDemoFile: /<name> is the file directly in <root>/demo/, / is its index.html', () => {
+  const root = demoFixtureRoot();
+  const { resolveDemoFile } = load();
+  assert.equal(rel(root, resolveDemoFile(root, '/')), 'demo/index.html');
+  assert.equal(rel(root, resolveDemoFile(root, '/index.html')), 'demo/index.html');
+  assert.equal(rel(root, resolveDemoFile(root, '/demo.js')), 'demo/demo.js');
+  assert.equal(rel(root, resolveDemoFile(root, '/demo.css')), 'demo/demo.css');
+  assert.ok(path.isAbsolute(resolveDemoFile(root, '/demo.js')));
+});
+
+test('resolveDemoFile: anything else, nested, hidden, missing, escaping or malformed, gives null', () => {
+  const root = demoFixtureRoot();
+  const { resolveDemoFile } = load();
+  for (const p of ['/sub/x.js', '/sub', '/.hidden.js', '/missing.js', '/..', '/../package.json', '/..%2Fpackage.json', '/%2e%2e%2fsecret.txt', '/demo.js%00', '/%E0%A4%A', '/a', '/package.json', '', 'demo.js']) {
+    assert.equal(resolveDemoFile(root, p), null, `${p} -> null`);
+  }
+  const bare = fixtureRoot();
+  assert.equal(resolveDemoFile(bare, '/'), null, 'no demo/ folder');
+  assert.equal(resolveDemoFile(bare, '/demo.js'), null);
+});
+
+test('server: serves the real demo files at the root with their types', async () => {
+  await withServer(ROOT, async (port) => {
+    for (const [url, file, type] of [
+      ['/index.html', 'index.html', /^text\/html/],
+      ['/demo.js', 'demo.js', /^text\/javascript/],
+      ['/demo.css', 'demo.css', /^text\/css/],
+    ]) {
+      const res = await request(port, 'GET', url);
+      assert.equal(res.status, 200, url);
+      assert.match(res.headers['content-type'], type, url);
+      assert.deepEqual(res.body, fs.readFileSync(path.join(ROOT, 'demo', file)), url);
+    }
+    const query = await request(port, 'GET', '/?size=728x90&location=berlin');
+    assert.equal(query.status, 200, 'a query on / still serves the page');
+    assert.deepEqual(query.body, fs.readFileSync(path.join(ROOT, 'demo', 'index.html')));
+  });
+});
+
+test('server: /manifest.js is the build manifest for every size folder, as JavaScript', async () => {
+  const { manifestSource, listSizes } = require(path.join(ROOT, 'build', 'build.js'));
+  await withServer(ROOT, async (port) => {
+    const res = await request(port, 'GET', '/manifest.js');
+    assert.equal(res.status, 200);
+    assert.match(res.headers['content-type'], /^text\/javascript/);
+    assert.equal(res.body.toString(), manifestSource(listSizes(ROOT)));
+    assert.deepEqual(manifestSizes(res.body.toString()), ['300x250', '300x600', '728x90']);
+  });
+});
+
+test('server: /manifest.js is generated even with no demo/ folder, and wins over a stale demo/manifest.js', async () => {
+  const bare = fixtureRoot();
+  await withServer(bare, async (port) => {
+    assert.deepEqual(manifestSizes((await request(port, 'GET', '/manifest.js')).body.toString()), ['a', 'b']);
+    assert.equal((await request(port, 'GET', '/')).status, 404, 'no demo/ folder: / is 404');
+  });
+  const root = demoFixtureRoot();
+  fs.writeFileSync(path.join(root, 'demo', 'manifest.js'), 'var DemoManifest = { sizes: [] };');
+  await withServer(root, async (port) => {
+    assert.deepEqual(manifestSizes((await request(port, 'GET', '/manifest.js')).body.toString()), ['a', 'b']);
+  });
+});
+
+test('server: demo routes 404 for nested, hidden, missing and escaping paths', async () => {
+  const root = demoFixtureRoot();
+  await withServer(root, async (port) => {
+    for (const url of ['/sub/x.js', '/.hidden.js', '/missing.js', '/package.json', '/secret.txt', '/..%2Fsecret.txt', '/demo/demo.js', '/demo/']) {
+      assert.equal((await request(port, 'GET', url)).status, 404, `${url} -> 404`);
+    }
+    assert.equal((await request(port, 'GET', '/demo.js')).body.toString(), 'demo script');
+  });
+});
+
+test('server: size routes and their redirects still win over demo files', async () => {
+  const root = demoFixtureRoot();
+  await withServer(root, async (port) => {
+    const redirect = await request(port, 'GET', '/a');
+    assert.equal(redirect.status, 301);
+    assert.equal(redirect.headers.location, '/a/');
+    assert.equal((await request(port, 'GET', '/a/')).body.toString(), 'a index');
+    assert.equal((await request(port, 'GET', '/a/feed.js')).body.toString(), 'feed');
+  });
+});
+
+test('server: HEAD / has headers and no body; POST / is 405', async () => {
+  await withServer(ROOT, async (port) => {
+    const head = await request(port, 'HEAD', '/');
+    assert.equal(head.status, 200);
+    assert.equal(head.body.length, 0);
+    assert.equal((await request(port, 'POST', '/')).status, 405);
   });
 });

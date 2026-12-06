@@ -5,7 +5,7 @@
 // tests. Run it on the end frame: the intro transforms overhang the banner on purpose.
 // DevCheck.checkBanner(win) wraps it for a banner window together with Banner.fitProblems and
 // Banner.offerProblems. DevCheck.runAll(options) is the runner behind dev/check.html: every size
-// of the dev server's listing x every row of Banner.ROW_KEYS, one at a time in an iframe.
+// of the dev server's /manifest.js x every row of Banner.ROW_KEYS, one at a time in an iframe.
 // Console use on a banner page, after the animation: paste this script in, then
 // DevCheck.checkBanner(window).
 var DevCheck = DevCheck || {};
@@ -133,14 +133,22 @@ var DevCheck = DevCheck || {};
     };
   };
 
-  // The sizes linked from the dev server's / listing, in order, once each.
-  DevCheck.parseSizes = function (html) {
-    var pattern = /href="\/(\d+x\d+)\/"/g;
+  // The size names of the build manifest (window.DemoManifest): { sizes: [{ size: '300x250' }, ...] }.
+  // The same rules as Demo.sizeNames in demo/demo.js, copied here so the check stays self-contained:
+  // entries whose size is not <digits>x<digits> are skipped, each size once, a malformed manifest gives [].
+  DevCheck.manifestSizes = function (manifest) {
     var sizes = [];
-    var match;
-    while ((match = pattern.exec(html)) !== null) {
-      if (sizes.indexOf(match[1]) === -1) {
-        sizes.push(match[1]);
+    if (manifest === null || typeof manifest !== 'object' || !Array.isArray(manifest.sizes)) {
+      return sizes;
+    }
+    for (var i = 0; i < manifest.sizes.length; i++) {
+      var entry = manifest.sizes[i];
+      if (entry === null || typeof entry !== 'object') {
+        continue;
+      }
+      var size = entry.size;
+      if (typeof size === 'string' && /^\d+x\d+$/.test(size) && sizes.indexOf(size) === -1) {
+        sizes.push(size);
       }
     }
     return sizes;
@@ -189,20 +197,6 @@ var DevCheck = DevCheck || {};
     problemsCell(row, result.fitProblems);
     problemsCell(row, result.offerProblems);
     tbody.appendChild(row);
-  }
-
-  function request(url, done, failed) {
-    var xhr = new XMLHttpRequest();
-    xhr.open('GET', url);
-    xhr.onload = function () {
-      if (xhr.status === 200) {
-        done(xhr.responseText);
-      } else {
-        failed();
-      }
-    };
-    xhr.onerror = failed;
-    xhr.send();
   }
 
   // Browser only. options = { frame, status, table }: the iframe, a text element and the results table.
@@ -273,8 +267,10 @@ var DevCheck = DevCheck || {};
       next(0);
     }
 
-    request('/', function (listing) {
-      var sizes = DevCheck.parseSizes(listing);
+    var manifest = document.createElement('script');
+    manifest.src = '/manifest.js';
+    manifest.onload = function () {
+      var sizes = DevCheck.manifestSizes(window.DemoManifest);
       if (sizes.length === 0) {
         fail('the size list');
         return;
@@ -288,8 +284,10 @@ var DevCheck = DevCheck || {};
         fail('the rows');
       };
       document.head.appendChild(script);
-    }, function () {
+    };
+    manifest.onerror = function () {
       fail('the size list');
-    });
+    };
+    document.head.appendChild(manifest);
   };
 })();

@@ -1,13 +1,17 @@
 'use strict';
 
-// Dev server: serves src/sizes/<size>/ overlaid on src/shared/, the same
-// overlay rule the build uses when copying (size file wins over shared).
+// Dev server: serves the demo page from <root>/demo/ at / (flat: /index.html, /demo.js, /demo.css),
+// a generated /manifest.js (the sizes, the same text the build writes), and src/sizes/<size>/
+// overlaid on src/shared/, the same overlay rule the build uses when copying (size file wins
+// over shared).
 // It also serves the dev-only check files from <root>/dev/ at /dev/<name>; the build
 // never copies that folder.
 
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+
+const { listSizes, manifestSource } = require('./build.js');
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -101,22 +105,28 @@ function resolveDevFile(root, pathname) {
   return isFile(file) ? file : null;
 }
 
+// Absolute path of the file to serve for /<name> from <root>/demo/, or null. / is /index.html.
+// Flat: no subfolders, no dotfiles, no way out of <root>/demo/.
+function resolveDemoFile(root, pathname) {
+  if (!pathname.startsWith('/')) {
+    return null;
+  }
+  let name;
+  try {
+    name = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1));
+  } catch (err) {
+    return null;
+  }
+  if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(name)) {
+    return null;
+  }
+  const file = path.join(root, 'demo', name);
+  return isFile(file) ? file : null;
+}
+
 function send(req, res, status, headers, body) {
   res.writeHead(status, Object.assign({ 'Cache-Control': 'no-store' }, headers));
   res.end(req.method === 'HEAD' ? undefined : body);
-}
-
-function listing(root) {
-  const sizesDir = path.join(root, 'src', 'sizes');
-  let sizes = [];
-  try {
-    sizes = fs.readdirSync(sizesDir).filter((name) => isDirectory(path.join(sizesDir, name)));
-  } catch (err) {
-    sizes = [];
-  }
-  const items = sizes.map((size) => '<li><a href="/' + size + '/">' + size + '</a></li>').join('');
-  return '<!DOCTYPE html><meta charset="utf-8"><title>Banner sizes</title><ul>' + items + '</ul>' +
-    '<p><a href="/dev/check.html">Combination check</a> (dev only)</p>';
 }
 
 const DELAYED_TYPES = ['.svg', '.png', '.jpg', '.jpeg', '.gif'];
@@ -134,8 +144,8 @@ function createServer(options) {
     }
 
     const pathname = (req.url || '/').split(/[?#]/)[0];
-    if (pathname === '/') {
-      send(req, res, 200, { 'Content-Type': TYPES['.html'] }, listing(root));
+    if (pathname === '/manifest.js') {
+      send(req, res, 200, { 'Content-Type': TYPES['.js'] }, manifestSource(listSizes(root)));
       return;
     }
 
@@ -155,7 +165,7 @@ function createServer(options) {
       }
     }
 
-    const file = isDev ? resolveDevFile(root, pathname) : resolveFile(root, pathname);
+    const file = isDev ? resolveDevFile(root, pathname) : resolveFile(root, pathname) || resolveDemoFile(root, pathname);
     if (file === null) {
       send(req, res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Not Found');
       return;
@@ -177,7 +187,7 @@ function createServer(options) {
   });
 }
 
-module.exports = { createServer, resolveFile, resolveDevFile };
+module.exports = { createServer, resolveFile, resolveDevFile, resolveDemoFile };
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 8080;
@@ -189,7 +199,7 @@ if (require.main === module) {
   }
   const server = createServer({ root: path.join(__dirname, '..'), imageDelayMs });
   server.listen(port, '127.0.0.1', () => {
-    console.log('http://localhost:' + port + '/300x250/');
+    console.log('http://localhost:' + port + '/');
     if (imageDelayMs > 0) {
       console.log('delaying images by ' + imageDelayMs + ' ms');
     }

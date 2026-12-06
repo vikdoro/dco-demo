@@ -32,7 +32,7 @@ test('package.json has no npm dependencies', () => {
 });
 
 test('repo layout folders exist', () => {
-  for (const dir of ['src/shared', 'src/sizes/300x250', 'src/sizes/728x90', 'src/sizes/300x600', 'build', 'test', 'dev']) {
+  for (const dir of ['src/shared', 'src/sizes/300x250', 'src/sizes/728x90', 'src/sizes/300x600', 'build', 'test', 'dev', 'demo']) {
     const full = path.join(ROOT, dir);
     assert.ok(fs.existsSync(full) && fs.statSync(full).isDirectory(), `${dir}/ exists`);
   }
@@ -65,4 +65,9 @@ test('nothing under src/ references the dev check', () => {
     const body = fs.readFileSync(file, 'utf8');
     assert.doesNotMatch(body, /DevCheck|overflow-check|check\.html|\/dev\//, `${path.relative(ROOT, file)} does not reference dev/`);
   }
+});
+
+test('demo/ holds only the demo page, its script and its stylesheet', () => {
+  const names = fs.readdirSync(path.join(ROOT, 'demo')).filter((n) => !n.startsWith('.')).sort();
+  assert.deepEqual(names, ['demo.css', 'demo.js', 'index.html']);
 });

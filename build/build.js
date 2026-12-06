@@ -3,6 +3,8 @@
 // Build: writes <outDir>/<size>/ for each size, a flat self-contained folder made of
 // src/shared/ overlaid by src/sizes/<size>/ (size file wins), the same overlay rule
 // the dev server (serve.js) uses. Files are copied byte for byte.
+// If <root>/demo/ exists it is copied to the root of <outDir>, next to the size folders, together
+// with a generated manifest.js listing the sizes built (the demo page's size list).
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -88,14 +90,57 @@ function buildSize(options) {
   return { size, dir, files: [...files.keys()] };
 }
 
+// The text of manifest.js: a classic script defining DemoManifest, one { size } entry per size.
+function manifestSource(sizes) {
+  return '// Written by build/build.js: the sizes built into this folder.\n' +
+    'var DemoManifest = ' + JSON.stringify({ sizes: sizes.map((size) => ({ size })) }, null, 2) + ';\n';
+}
+
+// Copies the flat <root>/demo/ folder to <outDir> and writes <outDir>/manifest.js.
+// Everything is checked before anything is written.
+function buildDemo(options) {
+  const { root, sizes } = options;
+  const outDir = options.outDir || path.join(root, 'dist');
+  const demoDir = path.join(root, 'demo');
+  const dir = path.resolve(outDir);
+
+  const names = [];
+  for (const entry of fs.readdirSync(demoDir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) {
+      continue;
+    }
+    if (!entry.isFile()) {
+      throw new Error('demo/' + entry.name + ' is not a file: demo/ must be flat');
+    }
+    names.push(entry.name);
+  }
+  if (names.includes('manifest.js')) {
+    throw new Error('demo/manifest.js is not allowed: the build writes manifest.js');
+  }
+  if (!names.includes('index.html')) {
+    throw new Error('demo/ has no index.html');
+  }
+
+  fs.mkdirSync(dir, { recursive: true });
+  for (const name of names) {
+    fs.copyFileSync(path.join(demoDir, name), path.join(dir, name));
+  }
+  fs.writeFileSync(path.join(dir, 'manifest.js'), manifestSource(sizes));
+  return { dir, files: names.concat('manifest.js').sort() };
+}
+
 function build(options) {
   const root = options.root;
   const outDir = options.outDir || path.join(root, 'dist');
   const sizes = options.sizes || listSizes(root);
-  return sizes.map((size) => buildSize({ root, size, outDir }));
+  const results = sizes.map((size) => buildSize({ root, size, outDir }));
+  if (isDirectory(path.join(root, 'demo'))) {
+    buildDemo({ root, outDir, sizes });
+  }
+  return results;
 }
 
-module.exports = { listSizes, sizeFiles, buildSize, build };
+module.exports = { listSizes, sizeFiles, buildSize, buildDemo, manifestSource, build };
 
 if (require.main === module) {
   try {

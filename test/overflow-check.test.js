@@ -116,7 +116,7 @@ test('dev/overflow-check.js is a classic ES5-style script with no module syntax'
 test('dev/overflow-check.js loads with no browser globals and defines only DevCheck', () => {
   const context = load();
   assert.deepEqual(Object.keys(context), ['DevCheck']);
-  for (const name of ['findOverflow', 'checkBanner', 'describe', 'parseSizes', 'combinations', 'runAll']) {
+  for (const name of ['findOverflow', 'checkBanner', 'describe', 'manifestSizes', 'combinations', 'runAll']) {
     assert.equal(typeof context.DevCheck[name], 'function', `DevCheck.${name} is a function`);
   }
   assert.deepEqual(plain(context.DevCheck.DEFAULTS), { background: ['scene'], tolerance: 0.5 });
@@ -372,12 +372,23 @@ test('checkBanner: passes options through to findOverflow', () => {
 
 // --- combinations ------------------------------------------------------------------------
 
-test('parseSizes: the size links of the dev server listing, in order, once each, ignoring other links', () => {
+// Milestone 3 feature 1: / is the demo page now, so the check reads the size list from /manifest.js.
+test('manifestSizes: the size names of a DemoManifest, in order, once each, malformed entries skipped', () => {
   const { DevCheck } = load();
-  const html = '<!DOCTYPE html><ul><li><a href="/300x250/">300x250</a></li><li><a href="/300x600/">300x600</a></li>' +
-    '<li><a href="/728x90/">728x90</a></li><li><a href="/300x250/">again</a></li></ul><p><a href="/dev/check.html">Combination check</a></p>';
-  assert.deepEqual(plain(DevCheck.parseSizes(html)), ['300x250', '300x600', '728x90']);
-  assert.deepEqual(plain(DevCheck.parseSizes('')), []);
+  const manifest = { sizes: [{ size: '300x250' }, { size: '300x600', bytes: 1 }, { size: '728x90' }, { size: '300x250' }] };
+  assert.deepEqual(plain(DevCheck.manifestSizes(manifest)), ['300x250', '300x600', '728x90']);
+  assert.deepEqual(plain(DevCheck.manifestSizes({ sizes: [{ size: 'a' }, null, '300x250', { size: 300 }, { size: '../x' }, { size: '728x90' }] })), ['728x90']);
+  for (const bad of [undefined, null, 'x', 1, {}, { sizes: 'x' }, { sizes: null }]) {
+    assert.deepEqual(plain(DevCheck.manifestSizes(bad)), [], `${JSON.stringify(bad)} -> []`);
+  }
+});
+
+test('runAll reads the size list from /manifest.js, not from the / page', () => {
+  const source = code();
+  assert.match(source, /['"]\/manifest\.js['"]/, 'loads /manifest.js');
+  assert.match(source, /DevCheck\.manifestSizes\(\s*window\.DemoManifest\s*\)/, 'reads window.DemoManifest at call time');
+  assert.doesNotMatch(source, /request\(\s*['"]\/['"]/, 'no longer requests the / listing');
+  assert.doesNotMatch(source, /parseSizes/, 'parseSizes is gone');
 });
 
 test('combinations: every size with every row, size-major, with the banner URL', () => {
@@ -394,9 +405,9 @@ test('combinations: the real sizes and Banner.ROW_KEYS give the twelve combinati
   const { DevCheck } = load();
   const rowContext = vm.createContext({});
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'src', 'shared', 'row.js'), 'utf8'), rowContext);
-  const sizes = fs.readdirSync(path.join(ROOT, 'src', 'sizes')).filter((n) => !n.startsWith('.')).sort();
-  const listing = sizes.map((s) => '<a href="/' + s + '/">' + s + '</a>').join('');
-  const combos = plain(DevCheck.combinations(DevCheck.parseSizes(listing), Object.keys(rowContext.Banner.ROW_KEYS)));
+  const manifestContext = vm.createContext({});
+  vm.runInContext(require(path.join(ROOT, 'build', 'build.js')).manifestSource(['300x250', '300x600', '728x90']), manifestContext);
+  const combos = plain(DevCheck.combinations(DevCheck.manifestSizes(manifestContext.DemoManifest), Object.keys(rowContext.Banner.ROW_KEYS)));
   assert.equal(combos.length, 12);
   assert.deepEqual(combos.map((c) => c.url).filter((u) => u.startsWith('/728x90/')), [
     '/728x90/?row=en', '/728x90/?row=de', '/728x90/?row=hu', '/728x90/?row=broken',
