@@ -322,3 +322,56 @@ test('whenReady throws a TypeError when studio.events.StudioEvent is missing', (
     assert.deepEqual(fake.calls, [], 'no Enabler calls before the check');
   }
 });
+
+// In the real Enabler.js, StudioEvent is a function (an event class) with
+// static constants, not a plain object.
+function fakeFunctionStudio() {
+  function StudioEvent() {}
+  StudioEvent.INIT = EVENTS.INIT;
+  StudioEvent.PAGE_LOADED = EVENTS.PAGE_LOADED;
+  StudioEvent.VISIBLE = EVENTS.VISIBLE;
+  return { events: { StudioEvent } };
+}
+
+test('function-typed StudioEvent with static constants: all three already true runs the callback', () => {
+  const fake = fakeEnabler({ initialized: true, pageLoaded: true, visible: true });
+  const context = loadStartup({ Enabler: fake.Enabler, studio: fakeFunctionStudio() });
+  let runs = 0;
+  context.Banner.whenReady(() => {
+    runs += 1;
+  });
+  assert.equal(runs, 1);
+  assert.deepEqual(addedListeners(fake.calls), []);
+});
+
+test('function-typed StudioEvent: callback runs once, after INIT, PAGE_LOADED and VISIBLE in order', () => {
+  const fake = fakeEnabler();
+  const context = loadStartup({ Enabler: fake.Enabler, studio: fakeFunctionStudio() });
+  let runs = 0;
+  context.Banner.whenReady(() => {
+    runs += 1;
+  });
+  assert.equal(runs, 0);
+  assert.equal(fake.listenerCount(EVENTS.INIT), 1);
+
+  fake.fire(EVENTS.INIT);
+  assert.equal(runs, 0);
+  assert.equal(fake.listenerCount(EVENTS.PAGE_LOADED), 1);
+
+  fake.fire(EVENTS.PAGE_LOADED);
+  assert.equal(runs, 0);
+  assert.equal(fake.listenerCount(EVENTS.VISIBLE), 1);
+
+  fake.fire(EVENTS.VISIBLE);
+  fake.fire(EVENTS.VISIBLE);
+  assert.equal(runs, 1);
+});
+
+test('whenReady still throws a TypeError for a primitive StudioEvent', () => {
+  for (const StudioEvent of ['StudioEvent', 42, true]) {
+    const fake = fakeEnabler({ initialized: true, pageLoaded: true, visible: true });
+    const context = loadStartup({ Enabler: fake.Enabler, studio: { events: { StudioEvent } } });
+    assertTypeError(() => context.Banner.whenReady(() => {}), 'StudioEvent');
+    assert.deepEqual(fake.calls, []);
+  }
+});

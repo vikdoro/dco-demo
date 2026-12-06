@@ -1,0 +1,200 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ROOT = path.join(__dirname, '..');
+const SHARED = path.join(ROOT, 'src', 'shared');
+const SIZE_DIR = path.join(ROOT, 'src', 'sizes', '300x250');
+const INDEX_FILE = path.join(SIZE_DIR, 'index.html');
+const SHARED_CSS = path.join(SHARED, 'banner.css');
+const SIZE_CSS = path.join(SIZE_DIR, 'size.css');
+const ENABLER_URL = 'https://s0.2mdn.net/ads/studio/Enabler.js';
+
+const SCRIPTS = [ENABLER_URL, 'feed.js', 'offer.js', 'startup.js', 'bind.js', 'main.js'];
+const STYLESHEETS = ['banner.css', 'size.css'];
+const OFFER_KEYS = [
+  'originCity',
+  'destinationCity',
+  'headline',
+  'priceText',
+  'travelPeriod',
+  'cta',
+  'imageUrl',
+  'backgroundColor',
+  'exitUrl',
+  'badge',
+];
+const TEXT_KEYS = ['originCity', 'destinationCity', 'headline', 'priceText', 'travelPeriod', 'cta'];
+
+function read(file) {
+  return fs.readFileSync(file, 'utf8');
+}
+
+function parseAttrs(text) {
+  const attrs = {};
+  for (const m of text.matchAll(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*"([^"]*)"/g)) {
+    attrs[m[1].toLowerCase()] = m[2];
+  }
+  return attrs;
+}
+
+function tags(html, name) {
+  const re = name
+    ? new RegExp('<(' + name + ')\\b([^>]*)>', 'gi')
+    : /<([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g;
+  return [...html.matchAll(re)].map((m) => ({ tag: m[1].toLowerCase(), attrs: parseAttrs(m[2]), raw: m[0] }));
+}
+
+// Source files resolve as the dev server and build do: size folder first, then shared.
+function resolveLocal(ref) {
+  for (const dir of [SIZE_DIR, SHARED]) {
+    const file = path.join(dir, ref);
+    if (fs.existsSync(file) && fs.statSync(file).isFile()) return file;
+  }
+  return null;
+}
+
+function feedRow() {
+  const context = vm.createContext({ Enabler: { setDevDynamicContent() {} } });
+  const file = path.join(SHARED, 'feed.js');
+  vm.runInContext(read(file), context, { filename: file });
+  return context.devDynamicContent.Vela_Air_Offers[0];
+}
+
+test('index.html is an HTML5 document with a utf-8 charset', () => {
+  const html = read(INDEX_FILE);
+  assert.match(html, /^\s*<!doctype html>/i);
+  assert.match(html, /<meta\s+charset="utf-8"\s*\/?>/i);
+  assert.match(html, /<title>[^<]+<\/title>/i);
+});
+
+test('scripts load in order: Google-hosted Enabler, then the shared banner scripts', () => {
+  const html = read(INDEX_FILE);
+  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+  assert.deepEqual(
+    scripts.map((m) => parseAttrs(m[1]).src),
+    SCRIPTS,
+  );
+  for (const m of scripts) {
+    assert.equal(m[2].trim(), '', 'no inline script');
+  }
+});
+
+test('stylesheets: shared banner.css, then this size\'s size.css', () => {
+  const html = read(INDEX_FILE);
+  const links = tags(html, 'link').filter((t) => (t.attrs.rel || '').toLowerCase() === 'stylesheet');
+  assert.deepEqual(
+    links.map((t) => t.attrs.href),
+    STYLESHEETS,
+  );
+  assert.doesNotMatch(html, /<style\b/i, 'no inline <style> block');
+});
+
+test('the only external URL is the Enabler, and no path leaves the banner folder', () => {
+  const html = read(INDEX_FILE);
+  const external = [...html.matchAll(/(?:https?:)?\/\/[^\s"'<>)]+/gi)].map((m) => m[0]);
+  assert.deepEqual([...new Set(external)], [ENABLER_URL]);
+  assert.doesNotMatch(html, /\.\.\//, 'no ../ paths');
+});
+
+test('every local src and href resolves in the size folder or src/shared/', () => {
+  const html = read(INDEX_FILE);
+  const refs = tags(html)
+    .flatMap((t) => [t.attrs.src, t.attrs.href])
+    .filter((ref) => ref !== undefined && ref !== ENABLER_URL);
+  assert.ok(refs.length >= SCRIPTS.length - 1 + STYLESHEETS.length);
+  for (const ref of refs) {
+    assert.ok(resolveLocal(ref), `${ref} resolves to a file`);
+  }
+});
+
+test('one #banner root carrying the background binding', () => {
+  const html = read(INDEX_FILE);
+  const roots = tags(html).filter((t) => t.attrs.id === 'banner');
+  assert.equal(roots.length, 1);
+  assert.equal(roots[0].attrs['data-bg'], 'backgroundColor');
+  assert.match(roots[0].attrs.class || '', /(^|\s)banner(\s|$)/, '#banner has class "banner"');
+});
+
+test('every text field and the destination image are bound by data attributes', () => {
+  const html = read(INDEX_FILE);
+  const all = tags(html);
+  const textKeys = all.map((t) => t.attrs['data-text']).filter(Boolean);
+  for (const key of TEXT_KEYS) {
+    assert.ok(textKeys.includes(key), `an element has data-text="${key}"`);
+  }
+  const images = all.filter((t) => t.attrs['data-src'] === 'imageUrl');
+  assert.ok(images.length >= 1, 'an element has data-src="imageUrl"');
+  for (const img of images) {
+    assert.equal(img.tag, 'img');
+    assert.equal(img.attrs.alt, '', 'decorative image: alt=""');
+    assert.equal(img.attrs.src, undefined, 'no src in the markup');
+  }
+});
+
+test('binding attributes only name real offer keys', () => {
+  const html = read(INDEX_FILE);
+  for (const t of tags(html)) {
+    for (const attr of ['data-text', 'data-src', 'data-bg']) {
+      if (attr in t.attrs) {
+        assert.ok(OFFER_KEYS.includes(t.attrs[attr]), `${attr}="${t.attrs[attr]}" is an offer key`);
+      }
+    }
+  }
+});
+
+test('bound elements are empty in the markup', () => {
+  const html = read(INDEX_FILE);
+  for (const m of html.matchAll(/<([a-zA-Z0-9]+)\b[^>]*\bdata-text="[^"]*"[^>]*>([\s\S]*?)<\/\1>/g)) {
+    assert.equal(m[2].trim(), '', `<${m[1]}> with data-text is empty`);
+  }
+});
+
+test('nothing the feed provides is hard-coded in the markup', () => {
+  const html = read(INDEX_FILE).toLowerCase();
+  const row = feedRow();
+  const values = [
+    row.Origin_City,
+    row.Destination_City,
+    row.Headline,
+    row.Price_Text,
+    row.Travel_Period,
+    row.CTA,
+    row.Background_Color,
+    row.Destination_Image.Url,
+    row.Exit_URL.Url,
+    '£',
+    'rome',
+  ];
+  for (const value of values) {
+    assert.ok(!html.includes(value.toLowerCase()), `index.html does not contain "${value}"`);
+  }
+  assert.doesNotMatch(html, /\sstyle\s*=/, 'no inline style attributes');
+});
+
+test('size.css sets the 300x250 dimensions on .banner', () => {
+  const css = read(SIZE_CSS);
+  assert.match(css, /\.banner\b[^{]*\{[^}]*\bwidth\s*:\s*300px/);
+  assert.match(css, /\.banner\b[^{]*\{[^}]*\bheight\s*:\s*250px/);
+});
+
+test('banner.css is size-neutral and hides the banner until it is ready', () => {
+  const css = read(SHARED_CSS);
+  assert.doesNotMatch(css, /\b(300|250)px\b/, 'no 300x250 dimensions in the shared stylesheet');
+  assert.match(css, /visibility\s*:\s*hidden/);
+  assert.match(css, /\.is-ready[^{]*\{[^}]*visibility\s*:\s*visible/);
+  assert.match(css, /font-family\s*:[^;]*sans-serif/, 'system font stack');
+});
+
+test('stylesheets load no fonts, imports or external resources', () => {
+  for (const file of [SHARED_CSS, SIZE_CSS]) {
+    const css = read(file);
+    assert.doesNotMatch(css, /@font-face/i, `${path.basename(file)}: no web fonts`);
+    assert.doesNotMatch(css, /@import/i, `${path.basename(file)}: no @import`);
+    assert.doesNotMatch(css, /url\(/i, `${path.basename(file)}: no url()`);
+  }
+});

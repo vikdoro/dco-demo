@@ -49,6 +49,8 @@ Thrown synchronously from `whenReady`, before any Enabler call:
 - The global `Enabler` is not defined (or not an object) → `TypeError` (message contains `Enabler`).
 - `studio.events.StudioEvent` is not reachable (`studio` undefined, or missing `events` / `StudioEvent`) → `TypeError` (message contains `StudioEvent`).
 
+Note: in the real Enabler.js, `studio.events.StudioEvent` is a *function* (an event class with static `INIT`, `PAGE_LOADED` and `VISIBLE` constants), not a plain object, so the check accepts an object or a function; `undefined`, `null` and other primitives still throw the `TypeError`.
+
 Use `typeof Enabler === 'undefined'` / `typeof studio === 'undefined'` checks, so an undeclared global gives the `TypeError` rather than a `ReferenceError`.
 
 Errors thrown by `callback` itself are not caught.

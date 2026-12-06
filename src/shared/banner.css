@@ -1,0 +1,75 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+}
+
+.banner {
+  position: relative;
+  overflow: hidden;
+  visibility: hidden;
+  background: #1c2b36;
+  color: #fff;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+.banner.is-ready {
+  visibility: visible;
+}
+
+.scene {
+  display: block;
+  object-fit: cover;
+}
+
+.route,
+.headline,
+.price,
+.period {
+  margin: 0;
+}
+
+.route {
+  background: rgba(0, 0, 0, 0.45);
+  border-radius: 12px;
+  color: #fff;
+  font-weight: 700;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+
+.logo {
+  color: #fff;
+  font-weight: 700;
+}
+
+.headline {
+  color: #fff;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.price {
+  color: #fff;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.period {
+  color: rgba(255, 255, 255, 0.85);
+  line-height: 1;
+}
+
+.cta {
+  background: #ffc845;
+  border-radius: 6px;
+  color: #1c1c1c;
+  font-weight: 700;
+  padding: 8px 14px;
+  white-space: nowrap;
+}

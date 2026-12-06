@@ -1,0 +1,152 @@
+'use strict';
+
+// Dev server: serves src/sizes/<size>/ overlaid on src/shared/, the same
+// overlay rule the build uses when copying (size file wins over shared).
+
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
+};
+
+function isFile(file) {
+  try {
+    return fs.statSync(file).isFile();
+  } catch (err) {
+    return false;
+  }
+}
+
+function isDirectory(dir) {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch (err) {
+    return false;
+  }
+}
+
+function isInside(base, file) {
+  const relative = path.relative(base, file);
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
+// Absolute path of the file to serve for /<size>/<path>, or null.
+function resolveFile(root, pathname) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch (err) {
+    return null;
+  }
+  if (decoded.includes('\0') || !decoded.startsWith('/')) {
+    return null;
+  }
+
+  const rest = decoded.slice(1);
+  const slash = rest.indexOf('/');
+  if (slash === -1) {
+    return null;
+  }
+  const size = rest.slice(0, slash);
+  if (size === '' || size === '.' || size === '..' || size.includes('\\')) {
+    return null;
+  }
+  const sizeDir = path.join(root, 'src', 'sizes', size);
+  if (!isDirectory(sizeDir)) {
+    return null;
+  }
+
+  let sub = rest.slice(slash + 1);
+  if (sub === '') {
+    sub = 'index.html';
+  }
+  for (const dir of [sizeDir, path.join(root, 'src', 'shared')]) {
+    const file = path.normalize(path.join(dir, sub));
+    if (isInside(dir, file) && isFile(file)) {
+      return file;
+    }
+  }
+  return null;
+}
+
+function send(req, res, status, headers, body) {
+  res.writeHead(status, Object.assign({ 'Cache-Control': 'no-store' }, headers));
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+function listing(root) {
+  const sizesDir = path.join(root, 'src', 'sizes');
+  let sizes = [];
+  try {
+    sizes = fs.readdirSync(sizesDir).filter((name) => isDirectory(path.join(sizesDir, name)));
+  } catch (err) {
+    sizes = [];
+  }
+  const items = sizes.map((size) => '<li><a href="/' + size + '/">' + size + '</a></li>').join('');
+  return '<!DOCTYPE html><meta charset="utf-8"><title>Banner sizes</title><ul>' + items + '</ul>';
+}
+
+function createServer(options) {
+  const root = options.root;
+  return http.createServer((req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      send(req, res, 405, { Allow: 'GET, HEAD', 'Content-Type': 'text/plain; charset=utf-8' }, 'Method Not Allowed');
+      return;
+    }
+
+    const pathname = (req.url || '/').split(/[?#]/)[0];
+    if (pathname === '/') {
+      send(req, res, 200, { 'Content-Type': TYPES['.html'] }, listing(root));
+      return;
+    }
+
+    const sizeOnly = /^\/([^/]+)$/.exec(pathname);
+    if (sizeOnly) {
+      let size = null;
+      try {
+        size = decodeURIComponent(sizeOnly[1]);
+      } catch (err) {
+        size = null;
+      }
+      if (size !== null && resolveFile(root, '/' + size + '/') !== null) {
+        send(req, res, 301, { Location: '/' + sizeOnly[1] + '/' }, '');
+        return;
+      }
+    }
+
+    const file = resolveFile(root, pathname);
+    if (file === null) {
+      send(req, res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Not Found');
+      return;
+    }
+    fs.readFile(file, (err, body) => {
+      if (err) {
+        send(req, res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Not Found');
+        return;
+      }
+      const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      send(req, res, 200, { 'Content-Type': type, 'Content-Length': body.length }, body);
+    });
+  });
+}
+
+module.exports = { createServer, resolveFile };
+
+if (require.main === module) {
+  const port = Number(process.env.PORT) || 8080;
+  const server = createServer({ root: path.join(__dirname, '..') });
+  server.listen(port, '127.0.0.1', () => {
+    console.log('http://localhost:' + port + '/300x250/');
+  });
+}

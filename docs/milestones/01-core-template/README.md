@@ -39,7 +39,7 @@ Done when:
 Depends on: 1.
 
 ## 4. 300x250 layout and binding
-Status: todo
+Status: done
 
 The 300x250 HTML and CSS, with route, headline, price, travel period, CTA, destination image and background colour bound from the offer once startup completes.
 

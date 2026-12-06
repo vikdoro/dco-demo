@@ -7,6 +7,12 @@ var Banner = Banner || {};
     return value !== null && typeof value === 'object';
   }
 
+  // The real Enabler.js defines StudioEvent as a function (an event class with
+  // static INIT, PAGE_LOADED and VISIBLE constants), so a function is accepted too.
+  function isObjectOrFunction(value) {
+    return isObject(value) || typeof value === 'function';
+  }
+
   // Calls next() once: now if isReady() is true, otherwise when the event fires.
   function waitFor(isReady, eventType, next) {
     var done = false;
@@ -35,7 +41,7 @@ var Banner = Banner || {};
       typeof studio === 'undefined' ||
       !isObject(studio) ||
       !isObject(studio.events) ||
-      !isObject(studio.events.StudioEvent)
+      !isObjectOrFunction(studio.events.StudioEvent)
     ) {
       throw new TypeError('whenReady: studio.events.StudioEvent is not available');
     }
