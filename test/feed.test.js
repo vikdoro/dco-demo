@@ -439,3 +439,122 @@ test('the demo-only ?row= comment names broken and says row 3 is a deliberately 
   assert.match(comments, /broken/i);
   assert.match(comments, /row 3|fourth row/i, 'the broken row is identified');
 });
+
+// --- simulated failing image (?image=fail, demo only, milestone 3 feature 6) ---
+// A second demo-only glue statement, right after the ?row= one: Banner.withSimulatedImage swaps
+// the shown row's image URL for a file that never exists, so the demo page can show the
+// no-image fallback. Everything else Enabler gets stays as the ?row= step left it.
+
+const SIMULATED_URL = 'images/simulated-failure.svg';
+const SELECT_LINE = 'devDynamicContent.Vela_Air_Offers = Banner.selectedRowFirst(window.location.search, devDynamicContent.Vela_Air_Offers);';
+const IMAGE_LINE = 'devDynamicContent.Vela_Air_Offers = Banner.withSimulatedImage(window.location.search, devDynamicContent.Vela_Air_Offers);';
+
+// What Enabler receives for this query string: the rows as host-realm JSON copies.
+function servedRows(search) {
+  const { calls } = loadFeed(search);
+  assert.equal(calls.length, 1, 'one Enabler call');
+  assert.equal(calls[0].name, 'setDevDynamicContent');
+  return JSON.parse(JSON.stringify(calls[0].args[0][FEED_NAME]));
+}
+
+test('feed.js: the ?image= glue is one statement right after the ?row= one, then Studio\'s last line', () => {
+  const source = fs.readFileSync(FEED_FILE, 'utf8');
+  const lines = source.trimEnd().split('\n');
+  const select = lines.indexOf(SELECT_LINE);
+  const image = lines.indexOf(IMAGE_LINE);
+  assert.notEqual(select, -1, 'the ?row= statement is unchanged');
+  assert.notEqual(image, -1, 'the ?image= statement, exactly');
+  assert.equal(lines.filter((l) => l === IMAGE_LINE).length, 1);
+  assert.ok(select < image, 'the image step runs on the reordered rows');
+  for (const l of lines.slice(select + 1, image)) {
+    assert.match(l, /^\s*(\/\/.*)?$/, `only comments between the two glue statements: ${l}`);
+  }
+  for (const l of lines.slice(image + 1, -1)) {
+    assert.match(l, /^\s*$/, `nothing but blank lines before Studio's line: ${l}`);
+  }
+  assert.equal(lines[lines.length - 1], 'Enabler.setDevDynamicContent(devDynamicContent);', 'last line unchanged');
+  assert.equal((source.match(/withSimulatedImage/g) || []).length, 1, 'called once, nowhere else in feed.js');
+});
+
+test('feed.js: a comment by the ?image= statement says it is demo-only, simulated and sits with the ?row= step', () => {
+  const lines = fs.readFileSync(FEED_FILE, 'utf8').trimEnd().split('\n');
+  const select = lines.indexOf(SELECT_LINE);
+  const image = lines.indexOf(IMAGE_LINE);
+  const comment = lines.slice(select + 1, image).join('\n');
+  assert.match(comment, /demo[- ]only/i, 'says demo only');
+  assert.match(comment, /\?image=fail/, 'names ?image=fail');
+  assert.match(comment, /\?row=/, 'ties it to the ?row= step');
+  assert.match(comment, /simulat/i, 'says the failure is simulated');
+});
+
+test('?image=fail: Enabler gets every row, and only row 0\'s image URL changes', () => {
+  const plain = servedRows('');
+  const failing = servedRows('?image=fail');
+  assert.deepEqual(failing.map((r) => r._id), [0, 1, 2, 3]);
+  assert.equal(failing[0].Destination_Image.Url, SIMULATED_URL);
+  assert.deepEqual(Object.keys(failing[0]), Object.keys(plain[0]), 'same fields in the same order');
+  assert.deepEqual({ ...failing[0], Destination_Image: null }, { ...plain[0], Destination_Image: null }, 'every other field of row 0');
+  assert.deepEqual(failing.slice(1), plain.slice(1), 'the other rows are untouched');
+});
+
+test('?row=de&image=fail: the DE row is shown with the simulated image; EN keeps its scene', () => {
+  const plain = servedRows('?row=de');
+  const failing = servedRows('?row=de&image=fail');
+  assert.deepEqual(failing.map((r) => r._id), [1, 0, 2, 3]);
+  assert.equal(failing[0].Origin_City, 'Berlin');
+  assert.equal(failing[0].Destination_Image.Url, SIMULATED_URL);
+  assert.deepEqual({ ...failing[0], Destination_Image: null }, { ...plain[0], Destination_Image: null });
+  assert.equal(failing[1].Destination_Image.Url, 'images/rome.svg');
+  assert.deepEqual(failing.slice(1), plain.slice(1));
+});
+
+test('?row=broken&image=fail: the broken row is rewritten too, its other mistakes stay', () => {
+  const plain = servedRows('?row=broken');
+  const failing = servedRows('?image=FAIL&row=BROKEN');
+  assert.deepEqual(failing.map((r) => r._id), [3, 0, 1, 2]);
+  assert.equal(failing[0].Destination_Image.Url, SIMULATED_URL);
+  assert.equal(failing[0].Price_Text, '#N/A');
+  assert.deepEqual({ ...failing[0], Destination_Image: null }, { ...plain[0], Destination_Image: null });
+  assert.deepEqual(failing.slice(1), plain.slice(1));
+});
+
+test('no ?image=, none, unknown or malformed values: Enabler gets exactly what the ?row= step gives', () => {
+  for (const [search, base] of [
+    ['?image=none', ''],
+    ['?image=slow', ''],
+    ['?image=', ''],
+    ['?image=%', ''],
+    ['?IMAGE=fail', ''],
+    ['?row=hu&image=none', '?row=hu'],
+    ['?row=hu&image=%E0%A4%A', '?row=hu'],
+  ]) {
+    assert.deepEqual(servedRows(search), servedRows(base), search);
+  }
+});
+
+test('?image=fail: Enabler still gets the one devDynamicContent object holding only the feed', () => {
+  const { calls, context } = loadFeed('?row=hu&image=fail');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].args.length, 1);
+  assert.equal(calls[0].args[0], context.devDynamicContent);
+  assert.deepEqual(Object.keys(context.devDynamicContent), [FEED_NAME]);
+  assert.equal(context.devDynamicContent[FEED_NAME].length, 4);
+});
+
+test('the simulated URL passes the banner\'s validator, so the preload (not the validator) handles it', () => {
+  for (const search of ['?image=fail', '?row=de&image=fail']) {
+    const { context } = loadFeed(search);
+    for (const name of ['offer.js', 'validate.js']) {
+      const file = path.join(SHARED, name);
+      vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
+    }
+    const result = context.Banner.validateOffer(context.Banner.readOffer(context.devDynamicContent));
+    assert.deepEqual(JSON.parse(JSON.stringify(result.problems)), [], `${search}: no feed problem`);
+    assert.equal(result.offer.imageUrl, SIMULATED_URL);
+  }
+});
+
+test('the simulated image does not exist next to the scenes, so it 404s', () => {
+  assert.equal(fs.existsSync(path.join(SHARED, SIMULATED_URL)), false);
+  assert.equal(sceneFiles().includes(path.basename(SIMULATED_URL)), false);
+});

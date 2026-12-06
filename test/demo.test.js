@@ -2479,3 +2479,330 @@ test('Demo.start: wires the problem list and the feed table to the controller, a
   assert.equal(page.history.calls.at(-1).url, '/');
   assert.deepEqual(Object.keys(context).sort(), ['Demo', 'DemoManifest', 'clearTimeout', 'document', 'history', 'location', 'setTimeout']);
 });
+
+// --- failing image option (milestone 3, feature 6) ---------------------------------------------
+// An "Image" group (#image-switch) gets one button per Demo.IMAGE_MODES entry: "Normal image" and
+// "Failing image (simulated)". The failing mode adds &image=fail to the banner URL (feature 2), and
+// the banner's demo-only glue (src/shared/row.js, Banner.withSimulatedImage) points the shown row's
+// image at a file that never exists. The controller now calls onFrame(frame, state) with a copy of
+// the state, so the problem list can say the failure was simulated. "Slow" is not built: see the spec.
+
+const SIMULATED_LINE = 'The image did not load because the demo made it fail on purpose (simulated), so the banner is shown without it.';
+const IMAGE_LABELS = ['Normal image', 'Failing image (simulated)'];
+
+// The dynamicContent real Enabler serves for a banner opened with this query string.
+function realContentFor(search) {
+  let content;
+  const context = vm.createContext({
+    Enabler: { setDevDynamicContent(dc) { content = dc; } },
+    location: { search },
+  });
+  context.window = context;
+  for (const name of ['row.js', 'feed.js']) {
+    const file = path.join(ROOT, 'src', 'shared', name);
+    vm.runInContext(read(file), context, { filename: file });
+  }
+  return content;
+}
+
+// A revealed banner window for a banner opened with this query string. ?image=fail: measured in
+// Chrome (dev server and python http.server on dist/), every row and size reports the row's usual
+// offerProblems ([] for en/de/hu, the five for broken), [] fit problems and "banner no-image is-ready",
+// as fast as a normal reveal (the 404 is immediate).
+function failedWindow(search, offerProblems = []) {
+  return {
+    Banner: { offerProblems, fitProblems: [], replay() { return true; } },
+    dynamicContent: realContentFor(search),
+    document: { getElementById(id) { return id === 'banner' ? bannerRoot('banner no-image is-ready') : null; } },
+  };
+}
+
+// The page as Demo.start wires it in this feature: onFrame passes the state on to the problem list.
+function startWithImage(search = '') {
+  const context = load();
+  const page = fakePage(PAGE_URL + search);
+  const timers = fakeTimers();
+  const env = { document: page.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout };
+  const table = context.Demo.createFeedTable(env);
+  const problems = context.Demo.createProblemList(env);
+  const frames = [];
+  const states = [];
+  const controller = context.Demo.createController({
+    document: page.doc,
+    history: page.history,
+    location: page.location,
+    sizes: SIZES,
+    onFrame(frame, s) {
+      frames.push(frame);
+      states.push(s);
+      table.watch(frame);
+      problems.watch(frame, s);
+    },
+  });
+  return { Demo: context.Demo, controller, table, problems, timers, frames, states, ...page };
+}
+
+test('demo/index.html: an Image group after the Feed group and before Size, filled by the script', () => {
+  const html = read(HTML_FILE);
+  const controls = /<section id="demo-controls"[^>]*>([\s\S]*?)<\/section>/.exec(html)[1];
+  assert.match(controls, /<fieldset class="switch">\s*<legend>Image<\/legend>\s*<div id="image-switch" class="switch-buttons"><\/div>\s*<\/fieldset>/);
+  assert.ok(controls.indexOf('id="row-switch"') < controls.indexOf('id="image-switch"'));
+  assert.ok(controls.indexOf('id="image-switch"') < controls.indexOf('id="size-switch"'));
+  assert.equal((controls.match(/<fieldset\b/g) || []).length, 4, 'location, feed, image, size');
+  assert.doesNotMatch(html, /Normal image|Failing image|simulated/i, 'the labels come from Demo.IMAGE_MODES');
+  assert.equal((html.match(/<button\b/g) || []).length, 1, 'still only the replay button in the markup');
+});
+
+test('Demo.IMAGE_MODES: normal and failing, and every mode but the default is labelled as simulated', () => {
+  const { Demo } = load();
+  assert.deepEqual(plain(Demo.IMAGE_MODES), [
+    { key: 'none', label: 'Normal image' },
+    { key: 'fail', label: 'Failing image (simulated)' },
+  ]);
+  for (const mode of Demo.IMAGE_MODES.slice(1)) {
+    assert.match(mode.label, /\(simulated\)$/, mode.key);
+  }
+  assert.equal(Demo.SIMULATED_IMAGE_TEXT, SIMULATED_LINE);
+});
+
+test('Demo state: every image mode the page can ask for is one the banner simulates (src/shared/row.js)', () => {
+  const context = vm.createContext({});
+  vm.runInContext(read(path.join(ROOT, 'src', 'shared', 'row.js')), context);
+  const { Demo } = load();
+  const table = context.Banner.SIMULATED_IMAGES;
+  assert.ok(table && typeof table === 'object', 'Banner.SIMULATED_IMAGES exists');
+  assert.equal(Object.prototype.hasOwnProperty.call(table, Demo.IMAGE_MODES[0].key), false, 'the default changes nothing');
+  for (const mode of Demo.IMAGE_MODES.slice(1)) {
+    assert.ok(Object.prototype.hasOwnProperty.call(table, mode.key), `${mode.key} is in Banner.SIMULATED_IMAGES`);
+  }
+});
+
+test('controller: the Image group has one switch button per mode, Normal image pressed on landing', () => {
+  const page = start('');
+  const list = buttons(page, 'image-switch');
+  assert.deepEqual(list.map((b) => b.textContent), IMAGE_LABELS);
+  for (const b of list) {
+    assert.equal(b.getAttribute('type'), 'button');
+    assert.equal(b.getAttribute('class'), 'switch-button');
+  }
+  assert.deepEqual(pressedMap(page, 'image-switch'), { 'Normal image': 'true', 'Failing image (simulated)': 'false' });
+  assert.deepEqual(page.loads, [], 'no reload on landing');
+  assert.equal(status(page), 'Showing London, 300x250');
+});
+
+test('controller: Failing image loads the banner with &image=fail, writes the address and says it is simulated', () => {
+  const page = start('');
+  button(page, 'image-switch', 'Failing image (simulated)').click();
+  assert.deepEqual(plain(page.controller.getState()), state({ image: 'fail' }));
+  assertFrame(page, '300x250/?row=en&image=fail', 300, 250);
+  assert.equal(page.history.calls.at(-1).url, '/?image=fail');
+  assert.equal(status(page), 'Showing London, 300x250, Failing image (simulated)');
+  assert.deepEqual(pressedMap(page, 'image-switch'), { 'Normal image': 'false', 'Failing image (simulated)': 'true' });
+  assert.equal(pressedMap(page, 'location-switch').London, 'true', 'the city stays pressed');
+  button(page, 'image-switch', 'Normal image').click();
+  assertFrame(page, '300x250/?row=en', 300, 250);
+  assert.equal(page.history.calls.at(-1).url, '/');
+  assert.equal(status(page), 'Showing London, 300x250');
+  assert.deepEqual(page.loads, ['300x250/?row=en&image=fail', '300x250/?row=en'], 'one load per click');
+});
+
+test('controller: city, broken and size clicks keep the image option; the image option keeps them', () => {
+  const page = start('?image=fail');
+  assert.deepEqual(pressedMap(page, 'image-switch'), { 'Normal image': 'false', 'Failing image (simulated)': 'true' });
+  assert.deepEqual(page.loads, ['300x250/?row=en&image=fail'], 'a pasted address: one load');
+  button(page, 'location-switch', 'Berlin').click();
+  assertFrame(page, '300x250/?row=de&image=fail', 300, 250);
+  buttons(page, 'row-switch')[0].click();
+  assertFrame(page, '300x250/?row=broken&image=fail', 300, 250);
+  button(page, 'size-switch', '728x90').click();
+  assertFrame(page, '728x90/?row=broken&image=fail', 728, 90);
+  assert.equal(page.history.calls.at(-1).url, '/?loc=berlin&size=728x90&broken=1&image=fail');
+  assert.equal(status(page), 'Showing broken row, 728x90, Failing image (simulated)');
+  button(page, 'image-switch', 'Normal image').click();
+  assertFrame(page, '728x90/?row=broken', 728, 90);
+  assert.equal(buttons(page, 'row-switch')[0].getAttribute('aria-pressed'), 'true', 'still broken');
+  assert.equal(page.history.calls.at(-1).url, '/?loc=berlin&size=728x90&broken=1');
+});
+
+test('controller: clicking the pressed image mode replays instead of reloading', () => {
+  const page = start('?image=fail');
+  frameOf(page).win = bannerWindow(true);
+  const before = frameOf(page);
+  button(page, 'image-switch', 'Failing image (simulated)').click();
+  assert.equal(frameOf(page), before, 'same iframe');
+  assert.equal(frameOf(page).win.replays, 1);
+  assert.deepEqual(page.loads, ['300x250/?row=en&image=fail']);
+});
+
+test('controller: the failing image with any city, the broken row or any size is at most two clicks from landing', () => {
+  const targets = [];
+  for (const loc of ['London', 'Berlin', 'Budapest']) targets.push(['location-switch', loc]);
+  targets.push(['row-switch', null]);
+  for (const size of SIZES) targets.push(['size-switch', size]);
+  for (const [id, label] of targets) {
+    const page = start('');
+    let clicks = 0;
+    const other = label === null ? buttons(page, id)[0] : button(page, id, label);
+    for (const target of [button(page, 'image-switch', 'Failing image (simulated)'), other]) {
+      if (target.getAttribute('aria-pressed') !== 'true') {
+        target.click();
+        clicks += 1;
+      }
+    }
+    assert.ok(clicks <= 2, `${id} ${label}`);
+    assert.equal(page.controller.getState().image, 'fail');
+    assert.match(frameOf(page).getAttribute('src'), /&image=fail$/);
+  }
+});
+
+test('controller: adding an image mode to the table adds its button (one-line change)', () => {
+  const { Demo } = load();
+  Demo.IMAGE_MODES.push({ key: 'slow', label: 'Slow image (simulated)' });
+  const page = fakePage();
+  Demo.createController({ document: page.doc, history: page.history, location: page.location, sizes: SIZES });
+  assert.deepEqual(buttons(page, 'image-switch').map((b) => b.textContent), IMAGE_LABELS.concat(['Slow image (simulated)']));
+  button(page, 'image-switch', 'Slow image (simulated)').click();
+  assert.equal(frameOf(page).getAttribute('src'), '300x250/?row=en&image=slow');
+});
+
+test('controller: a page without #image-switch throws a TypeError naming it', () => {
+  const { Demo } = load();
+  const page = fakePage();
+  const el = page.doc.getElementById('image-switch');
+  el.parentNode.removeChild(el);
+  assert.throws(
+    () => Demo.createController({ document: page.doc, history: page.history, location: page.location, sizes: SIZES }),
+    (err) => err.name === 'TypeError' && err.message.includes('image-switch'),
+  );
+});
+
+test('controller: onFrame(frame, state) gets a copy of the state the iframe was loaded for', () => {
+  const page = startWithImage('?loc=berlin');
+  assert.equal(page.states.length, 1);
+  assert.deepEqual(plain(page.states[0]), state({ location: 'berlin' }));
+  button(page, 'image-switch', 'Failing image (simulated)').click();
+  assert.equal(page.states.length, 2);
+  assert.deepEqual(plain(page.states[1]), state({ location: 'berlin', image: 'fail' }));
+  page.states[1].image = 'none';
+  page.states[1].location = 'budapest';
+  assert.deepEqual(plain(page.controller.getState()), state({ location: 'berlin', image: 'fail' }), 'a copy: changing it changes nothing');
+  assert.notEqual(page.states[0], page.states[1]);
+  const landing = startWithImage('');
+  assert.deepEqual(plain(landing.states), [DEFAULT_STATE], 'the landing iframe too');
+});
+
+test('Demo.describeProblems: a simulated failure says so on the image line', () => {
+  const { Demo } = load();
+  const lines = Demo.describeProblems([], [], true, true);
+  assert.deepEqual(plain(lines), [{ kind: 'image', field: 'imageUrl', text: SIMULATED_LINE }]);
+  assert.deepEqual(texts(Demo.describeProblems(realProblems('broken'), [], true, true)), BROKEN_LINES.concat([SIMULATED_LINE]));
+  assert.deepEqual(texts(Demo.describeProblems([], [], true, false)), [IMAGE_LINE]);
+  assert.deepEqual(texts(Demo.describeProblems([], [], true)), [IMAGE_LINE], 'three arguments: as in feature 5');
+});
+
+test('Demo.describeProblems: only imageSimulated === true counts, and it never adds a line by itself', () => {
+  const { Demo } = load();
+  for (const odd of [1, 'true', 'fail', {}, [true], null, undefined]) {
+    assert.deepEqual(texts(Demo.describeProblems([], [], true, odd)), [IMAGE_LINE], String(odd));
+  }
+  assert.deepEqual(texts(Demo.describeProblems([], [], false, true)), [NO_PROBLEMS], 'the image loaded after all: clean line');
+  const blankImage = [{ field: 'imageUrl', reason: 'empty', value: '', used: '' }];
+  assert.deepEqual(
+    texts(Demo.describeProblems(blankImage, [], true, true)),
+    ['Image URL was blank, so the banner is shown without an image.'],
+    'a feed line about the image still wins: no second image line',
+  );
+});
+
+test('problem list: watch(frame, state) with the failing image lists the simulated line', () => {
+  const page = startWithImage('?image=fail');
+  frameOf(page).win = failedWindow('?row=en&image=fail');
+  page.timers.advance(250);
+  assert.deepEqual(problemView(page), { texts: [SIMULATED_LINE], tags: ['LI'], classes: ['problem is-image'] });
+  assert.equal(tableView(page).cells[6], 'images/simulated-failure.svg', 'the table shows the URL the banner really got');
+});
+
+test('problem list: broken row plus failing image lists the five feed lines and the simulated line', () => {
+  const page = startWithImage('?broken=1&image=fail');
+  frameOf(page).win = failedWindow('?row=broken&image=fail', realProblems('broken'));
+  page.timers.advance(250);
+  assert.deepEqual(problemView(page).texts, BROKEN_LINES.concat([SIMULATED_LINE]));
+  assert.equal(tableView(page).cells[3], '#N/A');
+  assert.equal(tableView(page).cells[6], 'images/simulated-failure.svg');
+});
+
+test('problem list: switching the image option back clears the simulated line', () => {
+  const page = startWithImage('?image=fail');
+  frameOf(page).win = failedWindow('?row=en&image=fail');
+  page.timers.advance(250);
+  button(page, 'image-switch', 'Normal image').click();
+  assert.deepEqual(problemView(page).texts, [PROBLEMS_WAIT], 'waiting again at once');
+  frameOf(page).win = doneWindow('en');
+  page.timers.advance(250);
+  assert.deepEqual(problemView(page).texts, [NO_PROBLEMS]);
+  button(page, 'image-switch', 'Failing image (simulated)').click();
+  frameOf(page).win = failedWindow('?row=en&image=fail');
+  page.timers.advance(250);
+  assert.deepEqual(problemView(page).texts, [SIMULATED_LINE]);
+});
+
+test('problem list: a real image failure with the normal image option keeps the feature 5 line', () => {
+  const page = startWithImage('?broken=1');
+  frameOf(page).win = doneWindow('broken');
+  page.timers.advance(250);
+  assert.deepEqual(problemView(page).texts, BROKEN_LINES.concat([IMAGE_LINE]));
+});
+
+test('problem list: watch without a state, or with anything but a known non-default mode, is not simulated and never throws', () => {
+  const { Demo } = load();
+  const hostile = new Proxy({}, { get() { throw new Error('no'); } });
+  for (const s of [undefined, null, 'fail', 5, { image: 5 }, { image: 'none' }, { image: 'NONE' }, { image: 'FAIL' }, { image: 'slow' }, { image: 'constructor' }, hostile]) {
+    const page = fakePage();
+    const timers = fakeTimers();
+    const list = Demo.createProblemList({ document: page.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+    const frame = { contentWindow: failedWindow('?row=en&image=fail') };
+    const name = s === hostile ? 'throwing proxy' : JSON.stringify(s);
+    assert.doesNotThrow(() => list.watch(frame, s), name);
+    assert.deepEqual(problemView(page).texts, [IMAGE_LINE], `${name}: simulated only for state.image === a non-default IMAGE_MODES key`);
+  }
+});
+
+test('problem list: a newer watch decides; a stale simulated watch does not leak into it', () => {
+  const { Demo } = load();
+  const page = fakePage();
+  const timers = fakeTimers();
+  const list = Demo.createProblemList({ document: page.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const first = { contentWindow: null };
+  list.watch(first, { image: 'fail' });
+  const second = { contentWindow: null };
+  list.watch(second, { image: 'none' });
+  first.contentWindow = failedWindow('?row=en&image=fail');
+  second.contentWindow = failedWindow('?row=en&image=fail');
+  timers.advance(250);
+  assert.deepEqual(problemView(page).texts, [IMAGE_LINE]);
+  const detached = list.watch;
+  detached({ contentWindow: failedWindow('?row=en&image=fail') }, { image: 'fail' });
+  assert.deepEqual(problemView(page).texts, [SIMULATED_LINE], 'works detached, and an already-done frame shows at once');
+});
+
+test('Demo.start: passes the state to the problem list; the failing image works end to end', () => {
+  const page = fakePage(`${PAGE_URL}?loc=budapest`);
+  const timers = fakeTimers();
+  const { manifestSource } = require(path.join(ROOT, 'build', 'build.js'));
+  const context = vm.createContext({ document: page.doc, history: page.history, location: page.location, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  vm.runInContext(manifestSource(SIZES), context);
+  vm.runInContext(read(SCRIPT_FILE), context, { filename: SCRIPT_FILE });
+  frameOf(page).win = doneWindow('hu');
+  timers.advance(250);
+  assert.deepEqual(problemView(page).texts, [NO_PROBLEMS]);
+  button(page, 'image-switch', 'Failing image (simulated)').click();
+  assert.equal(frameOf(page).getAttribute('src'), '300x250/?row=hu&image=fail');
+  assert.equal(page.history.calls.at(-1).url, '/?loc=budapest&image=fail');
+  frameOf(page).win = failedWindow('?row=hu&image=fail');
+  timers.advance(250);
+  assert.deepEqual(problemView(page).texts, [SIMULATED_LINE]);
+  assert.equal(tableView(page).cells[0], 'Budapest');
+  assert.equal(tableView(page).cells[6], 'images/simulated-failure.svg');
+  assert.equal(page.doc.getElementById('demo-status').textContent, 'Showing Budapest, 300x250, Failing image (simulated)');
+  assert.deepEqual(Object.keys(context).sort(), ['Demo', 'DemoManifest', 'clearTimeout', 'document', 'history', 'location', 'setTimeout']);
+});

@@ -317,3 +317,268 @@ test('selectedRowFirst reads ROW_KEYS at call time', () => {
   Banner.ROW_KEYS.fr = 3;
   assert.deepEqual(Array.from(Banner.selectedRowFirst('?row=fr', list), (r) => r._id), [3, 0, 1, 2]);
 });
+
+// --- simulated failing image (?image=, demo only, milestone 3 feature 6) ---
+// Banner.withSimulatedImage(search, rows) is the banner half of the demo page's "Failing image
+// (simulated)" option: for ?image=fail it returns a new array whose row 0 (the row the banner
+// reads, after selectedRowFirst) is a copy with Destination_Image.Url set to a file that never
+// exists. The query is read with the ?row= rules. Rows here have the real feed row shape.
+
+const FAIL_URL = 'images/simulated-failure.svg';
+
+// A feed row in Studio's shape (the URL fields are { Url } objects), like feed.js builds it.
+function feedRow(id, scene) {
+  return {
+    _id: id,
+    Origin_City: 'City ' + id,
+    Destination_City: 'Dest ' + id,
+    Headline: 'Headline ' + id,
+    Price_Text: 'from £' + (30 + id),
+    Travel_Period: 'Travel Jan to Mar 2027',
+    CTA: 'Book now',
+    Destination_Image: { Url: 'images/' + scene + '.svg' },
+    Background_Color: '#0B3D5C',
+    Exit_URL: { Url: 'https://www.example.com/vela-air/offers/' + id },
+    Badge: id === 0 ? 'Last seats' : '',
+  };
+}
+
+function feedRows3() {
+  return [feedRow(0, 'rome'), feedRow(1, 'barcelona'), feedRow(2, 'lisbon')];
+}
+
+// row 0's image URL after withSimulatedImage, for this query string.
+function imageAfter(search) {
+  const list = feedRows3();
+  return loadRow().Banner.withSimulatedImage(search, list)[0].Destination_Image.Url;
+}
+
+test('the simulated image table maps fail to a relative path under images/, and withSimulatedImage exists', () => {
+  const { Banner } = loadRow();
+  assert.equal(typeof Banner.withSimulatedImage, 'function');
+  assert.deepEqual({ ...Banner.SIMULATED_IMAGES }, { fail: FAIL_URL });
+  assert.equal(Object.prototype.hasOwnProperty.call(Banner.SIMULATED_IMAGES, 'none'), false, 'none is the page default: no entry, no change');
+});
+
+test('the simulated image file does not exist anywhere in src/, so it 404s in every build', () => {
+  const walk = (dir) =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [e.name]));
+  const names = walk(path.join(ROOT, 'src'));
+  assert.equal(names.includes(path.basename(FAIL_URL)), false, `${path.basename(FAIL_URL)} must never be added`);
+  assert.equal(fs.existsSync(path.join(ROOT, 'src', 'shared', FAIL_URL)), false);
+});
+
+test('withSimulatedImage: ?image=fail rewrites only row 0\'s Destination_Image.Url', () => {
+  const { Banner } = loadRow();
+  const list = feedRows3();
+  const snapshot = JSON.parse(JSON.stringify(list));
+  const result = Banner.withSimulatedImage('?image=fail', list);
+  assert.ok(Array.isArray(result));
+  assert.notEqual(result, list, 'a new array');
+  assert.equal(result.length, 3);
+  const first = result[0];
+  assert.notEqual(first, list[0], 'row 0 is a copy, not the feed row itself');
+  assert.deepEqual(Object.keys(first), Object.keys(list[0]), 'same fields, same order');
+  for (const key of Object.keys(list[0])) {
+    if (key === 'Destination_Image') continue;
+    assert.equal(first[key], list[0][key], `${key} is the same value`);
+  }
+  assert.equal(first.Exit_URL, list[0].Exit_URL, 'the other URL object is the same object');
+  assert.notEqual(first.Destination_Image, list[0].Destination_Image, 'a new image object');
+  assert.deepEqual({ ...first.Destination_Image }, { Url: FAIL_URL });
+  assert.equal(result[1], list[1], 'other rows are the same objects');
+  assert.equal(result[2], list[2]);
+  assert.deepEqual(JSON.parse(JSON.stringify(list)), snapshot, 'rows and every row object are unchanged');
+  assert.equal(list[0].Destination_Image.Url, 'images/rome.svg');
+});
+
+test('withSimulatedImage: other own fields of the image object are kept', () => {
+  const list = feedRows3();
+  list[0].Destination_Image = { Url: 'images/rome.svg', Alt: 'Rome' };
+  const first = loadRow().Banner.withSimulatedImage('?image=fail', list)[0];
+  assert.deepEqual({ ...first.Destination_Image }, { Url: FAIL_URL, Alt: 'Rome' });
+  assert.deepEqual(Object.keys(first.Destination_Image), ['Url', 'Alt'], 'key order kept');
+  assert.equal(list[0].Destination_Image.Url, 'images/rome.svg');
+});
+
+test('withSimulatedImage: the value is case-insensitive and read like ?row= (decoding, first wins, no ?)', () => {
+  for (const search of [
+    '?image=fail',
+    '?image=FAIL',
+    '?image=Fail',
+    'image=fail',
+    '?image=f%61il',
+    '?%69mage=fail',
+    '?row=de&image=fail&utm_source=x',
+    '?image=fail&image=none',
+    '?%=1&image=fail',
+    '?x=%&image=fail',
+  ]) {
+    assert.equal(imageAfter(search), FAIL_URL, search);
+  }
+});
+
+test('withSimulatedImage: no parameter, none, unknown, blank or malformed values change nothing', () => {
+  for (const search of [
+    '',
+    '?',
+    '?row=de',
+    '?image=none',
+    '?image=',
+    '?image',
+    '?image=slow',
+    '?image=failx',
+    '?image=+fail',
+    '?image=fail+',
+    '?image=%20fail',
+    '?image=%',
+    '?image=%E0%A4%A',
+    '?image=none&image=fail',
+    '?IMAGE=fail',
+    '?Image=fail',
+    '?images=fail',
+    '?image=fail=1',
+  ]) {
+    assert.equal(imageAfter(search), 'images/rome.svg', JSON.stringify(search));
+  }
+});
+
+test('withSimulatedImage: Object.prototype names are not table entries', () => {
+  for (const value of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) {
+    assert.equal(imageAfter(`?image=${value}`), 'images/rome.svg', value);
+  }
+});
+
+test('withSimulatedImage: a search that is not a string changes nothing', () => {
+  for (const search of [undefined, null, 42, {}, ['?image=fail']]) {
+    assert.equal(imageAfter(search), 'images/rome.svg', String(search));
+  }
+});
+
+test('withSimulatedImage: with no change it still returns a new array of the same row objects', () => {
+  const { Banner } = loadRow();
+  const list = feedRows3();
+  for (const search of ['', '?image=none', '?image=slow']) {
+    const result = Banner.withSimulatedImage(search, list);
+    assert.ok(Array.isArray(result));
+    assert.notEqual(result, list, search);
+    assert.equal(result.length, 3);
+    for (let i = 0; i < 3; i++) assert.equal(result[i], list[i], `${search} row ${i}`);
+  }
+});
+
+test('withSimulatedImage ignores ?row=: it rewrites index 0, the row selectedRowFirst put there', () => {
+  const { Banner } = loadRow();
+  const list = feedRows3();
+  const shown = Banner.selectedRowFirst('?row=hu&image=fail', list);
+  const result = Banner.withSimulatedImage('?row=hu&image=fail', shown);
+  assert.deepEqual(Array.from(result, (r) => r._id), [2, 0, 1]);
+  assert.equal(result[0].Destination_Image.Url, FAIL_URL);
+  assert.equal(result[0].Origin_City, 'City 2');
+  assert.equal(result[1], list[0], 'EN keeps its own object and scene');
+  assert.equal(result[1].Destination_Image.Url, 'images/rome.svg');
+  assert.equal(result[2], list[1]);
+  assert.equal(list[2].Destination_Image.Url, 'images/lisbon.svg', 'the HU feed row itself is unchanged');
+});
+
+test('selectRow and selectedRowFirst ignore ?image=', () => {
+  const { Banner } = loadRow();
+  const list = feedRows3();
+  assert.equal(Banner.selectRow('?image=fail', list), list[0]);
+  const result = Banner.selectedRowFirst('?image=fail&row=de', list);
+  assert.deepEqual(Array.from(result, (r) => r._id), [1, 0, 2]);
+  for (const r of result) assert.notEqual(r.Destination_Image.Url, FAIL_URL);
+});
+
+test('withSimulatedImage: a row 0 without an image object gets a new { Url } object', () => {
+  const { Banner } = loadRow();
+  for (const image of [undefined, null, 'images/rome.svg', ['images/rome.svg'], 7]) {
+    const list = feedRows3();
+    if (image === undefined) delete list[0].Destination_Image;
+    else list[0].Destination_Image = image;
+    const first = Banner.withSimulatedImage('?image=fail', list)[0];
+    assert.deepEqual({ ...first.Destination_Image }, { Url: FAIL_URL }, String(image));
+    assert.notEqual(first, list[0]);
+  }
+});
+
+test('withSimulatedImage: an empty rows or a row 0 that is not a plain object changes nothing', () => {
+  const { Banner } = loadRow();
+  const empty = [];
+  const out = Banner.withSimulatedImage('?image=fail', empty);
+  assert.ok(Array.isArray(out));
+  assert.equal(out.length, 0);
+  assert.notEqual(out, empty);
+  for (const odd of [null, undefined, 'row', 3, ['a']]) {
+    const list = [odd, feedRow(1, 'barcelona')];
+    const result = Banner.withSimulatedImage('?image=fail', list);
+    assert.equal(result.length, 2);
+    assert.equal(result[0], odd, String(odd));
+    assert.equal(result[1], list[1]);
+    assert.equal(result[1].Destination_Image.Url, 'images/barcelona.svg', 'never moves on to another row');
+  }
+});
+
+test('withSimulatedImage: a hole at row 0 changes nothing', () => {
+  const { Banner } = loadRow();
+  const list = [, feedRow(1, 'barcelona')];
+  const result = Banner.withSimulatedImage('?image=fail', list);
+  assert.equal(result.length, 2);
+  assert.equal(result[0], undefined);
+  assert.equal(result[1], list[1]);
+});
+
+test('withSimulatedImage: rows that are not an array throw a TypeError', () => {
+  const { Banner } = loadRow();
+  for (const bad of [undefined, null, {}, 'abc', { length: 1, 0: feedRow(0, 'rome') }]) {
+    assert.throws(
+      () => Banner.withSimulatedImage('?image=fail', bad),
+      (err) => err.name === 'TypeError',
+      String(bad),
+    );
+  }
+});
+
+test('withSimulatedImage: an array and rows from another realm are accepted', () => {
+  const { Banner, context } = loadRow();
+  const list = vm.runInContext(
+    '[{ _id: 0, Headline: "H", Destination_Image: { Url: "images/rome.svg" } }, { _id: 1, Destination_Image: { Url: "images/lisbon.svg" } }]',
+    context,
+  );
+  const result = Banner.withSimulatedImage('?image=fail', list);
+  assert.equal(result[0].Destination_Image.Url, FAIL_URL);
+  assert.equal(result[0].Headline, 'H');
+  assert.equal(result[1], list[1]);
+});
+
+test('withSimulatedImage reads SIMULATED_IMAGES at call time: a mode is a one-line table change', () => {
+  const { Banner } = loadRow();
+  assert.equal(Banner.withSimulatedImage('?image=other', feedRows3())[0].Destination_Image.Url, 'images/rome.svg');
+  Banner.SIMULATED_IMAGES.other = 'images/other-missing.svg';
+  assert.equal(Banner.withSimulatedImage('?image=OTHER', feedRows3())[0].Destination_Image.Url, 'images/other-missing.svg');
+  delete Banner.SIMULATED_IMAGES.fail;
+  assert.equal(Banner.withSimulatedImage('?image=fail', feedRows3())[0].Destination_Image.Url, 'images/rome.svg');
+});
+
+test('withSimulatedImage: a table value that is not a non-empty string, or an inherited one, changes nothing', () => {
+  const { Banner } = loadRow();
+  for (const value of ['', null, undefined, 5, { Url: 'x' }]) {
+    Banner.SIMULATED_IMAGES = { fail: value };
+    assert.equal(Banner.withSimulatedImage('?image=fail', feedRows3())[0].Destination_Image.Url, 'images/rome.svg', String(value));
+  }
+  Banner.SIMULATED_IMAGES = Object.create({ fail: FAIL_URL });
+  assert.equal(Banner.withSimulatedImage('?image=fail', feedRows3())[0].Destination_Image.Url, 'images/rome.svg', 'inherited');
+  for (const table of [null, undefined, 'fail']) {
+    Banner.SIMULATED_IMAGES = table;
+    assert.equal(Banner.withSimulatedImage('?image=fail', feedRows3())[0].Destination_Image.Url, 'images/rome.svg', String(table));
+  }
+});
+
+test('withSimulatedImage: own fields only are copied from row 0', () => {
+  const { Banner } = loadRow();
+  const proto = { Inherited: 'x' };
+  const row0 = Object.assign(Object.create(proto), feedRow(0, 'rome'));
+  const first = Banner.withSimulatedImage('?image=fail', [row0])[0];
+  assert.equal(Object.prototype.hasOwnProperty.call(first, 'Inherited'), false);
+  assert.equal(Object.getPrototypeOf(Object.getPrototypeOf(first)), null, 'a plain object');
+});

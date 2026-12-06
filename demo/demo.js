@@ -17,14 +17,16 @@
 //                                       renders the switches, loads each state in a fresh iframe, writes the
 //                                       address with history.replaceState, replays; returns
 //                                       { getState, setState, replay, getFrame }. Reads only env. The optional
-//                                       env.onFrame(frame) is called once for every banner iframe that comes
-//                                       into use (the landing one, or each load); not for a replay in place.
+//                                       env.onFrame(frame, state) is called once for every banner iframe that
+//                                       comes into use (the landing one, or each load), with a copy of the state
+//                                       it was loaded for; not for a replay in place.
 //                                       The controller also renders the Broken row toggle (Demo.BROKEN_LABEL)
-//                                       into #row-switch: a click flips state.broken.
+//                                       into #row-switch: a click flips state.broken. The Image group
+//                                       (#image-switch) gets one button per Demo.IMAGE_MODES entry.
 //   Demo.start()                        the only code that reads the page globals (document, history,
 //                                       location, DemoManifest, setTimeout, clearTimeout), at call time;
 //                                       creates the feed table, then the problem list, then the controller with
-//                                       onFrame: table.watch(frame) and problems.watch(frame)
+//                                       onFrame: table.watch(frame) and problems.watch(frame, state)
 //   the last statement of this file calls Demo.start() when the page has #demo-controls and keeps the
 //   result in Demo.controller
 // The feed row table (feature 4), the row the banner shows laid out like the feed sheet:
@@ -41,14 +43,17 @@
 //   Demo.PROBLEM_FIELDS                 offer key -> label and what the banner does when it drops the value
 //   Demo.PROBLEM_VALUE_MAX              values are cut to this many characters (40) in the lines
 //   Demo.NO_PROBLEMS_TEXT               the one clean line
-//   Demo.describeProblems(offerProblems, fitProblems, imageFailed)
+//   Demo.SIMULATED_IMAGE_TEXT           the image line when the failure is the demo's own simulation
+//   Demo.describeProblems(offerProblems, fitProblems, imageFailed, imageSimulated)
 //                                       new { kind: 'feed' | 'image' | 'fit' | 'ok', field, text } lines in plain
-//                                       English, never empty, never throws (pure)
+//                                       English, never empty, never throws (pure); imageSimulated === true (with
+//                                       imageFailed) swaps in SIMULATED_IMAGE_TEXT
 //   Demo.readProblems(win)              { offerProblems, fitProblems, imageFailed } of a banner window once its
 //                                       #banner has the class is-ready, else null; reads win only
 //   Demo.createProblemList(env)         env = { document, setTimeout, clearTimeout }; returns { watch(frame) },
 //                                       which polls like the feed table (one private shared poller) and lists
-//                                       the lines; a newer watch drops an older one
+//                                       the lines; a newer watch drops an older one. watch(frame, state) also
+//                                       notes whether state.image is a non-default (simulated) image mode
 var Demo = Demo || {};
 
 Demo.LOCATIONS = [ // viewer location -> ?row= key of the banner; order = button order
@@ -95,6 +100,7 @@ Demo.PROBLEM_FIELDS = [ // offer key -> label; dropped = what the banner does wh
 ];
 Demo.PROBLEM_VALUE_MAX = 40;
 Demo.NO_PROBLEMS_TEXT = 'No problems: the row is complete, the image loaded and every text fits.';
+Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fail on purpose (simulated), so the banner is shown without it.';
 
 (function () {
   var hasOwn = Object.prototype.hasOwnProperty;
@@ -605,8 +611,9 @@ Demo.NO_PROBLEMS_TEXT = 'No problems: the row is complete, the image loaded and 
 
   // The lines for what the banner reported: one per feed problem, then the missing image (unless a feed
   // problem is already about the image URL), then one per fit problem; the clean line when there are none.
+  // The image line says the failure was simulated when imageSimulated is true.
   // New objects each call, never empty, never throws.
-  Demo.describeProblems = function (offerProblems, fitProblems, imageFailed) {
+  Demo.describeProblems = function (offerProblems, fitProblems, imageFailed, imageSimulated) {
     var lines = [];
     var feed = readEntries(offerProblems);
     var fit = readEntries(fitProblems);
@@ -620,7 +627,11 @@ Demo.NO_PROBLEMS_TEXT = 'No problems: the row is complete, the image loaded and 
       lines.push({ kind: 'feed', field: field, text: feedLine(feed[i]) });
     }
     if (imageFailed === true && !imageNamed) {
-      lines.push({ kind: 'image', field: 'imageUrl', text: 'The image did not load, so the banner is shown without it.' });
+      lines.push({
+        kind: 'image',
+        field: 'imageUrl',
+        text: imageSimulated === true ? Demo.SIMULATED_IMAGE_TEXT : 'The image did not load, so the banner is shown without it.'
+      });
     }
     for (i = 0; i < fit.length; i++) {
       lines.push({ kind: 'fit', field: typeof fit[i].field === 'string' ? fit[i].field : null, text: fitLine(fit[i]) });
@@ -686,8 +697,10 @@ Demo.NO_PROBLEMS_TEXT = 'No problems: the row is complete, the image loaded and 
       addItem('problem-wait', text);
     }
 
+    var simulated = false; // whether the watched banner was loaded with a simulated image mode
+
     function showReport(report) {
-      var lines = Demo.describeProblems(report.offerProblems, report.fitProblems, report.imageFailed);
+      var lines = Demo.describeProblems(report.offerProblems, report.fitProblems, report.imageFailed, simulated);
       emptyElement(list);
       for (var k = 0; k < lines.length; k++) {
         addItem('problem is-' + lines[k].kind, lines[k].text);
@@ -701,7 +714,25 @@ Demo.NO_PROBLEMS_TEXT = 'No problems: the row is complete, the image loaded and 
       showMessage('The banner did not report what it fixed.');
     });
 
-    function watch(frame) {
+    // True only when state.image is the key of a non-default image mode.
+    function isSimulated(state) {
+      try {
+        if (state === null || typeof state !== 'object' || typeof state.image !== 'string') {
+          return false;
+        }
+        for (var k = 1; k < Demo.IMAGE_MODES.length; k++) {
+          if (Demo.IMAGE_MODES[k].key === state.image) {
+            return true;
+          }
+        }
+      } catch (e) {
+        return false;
+      }
+      return false;
+    }
+
+    function watch(frame, state) {
+      simulated = isSimulated(state);
       showMessage(PROBLEMS_WAIT_TEXT);
       poll(frame);
     }
@@ -709,7 +740,7 @@ Demo.NO_PROBLEMS_TEXT = 'No problems: the row is complete, the image loaded and 
     return { watch: watch };
   };
 
-  var ELEMENT_IDS = ['banner-frame', 'demo-controls', 'location-switch', 'row-switch', 'size-switch', 'replay-button', 'demo-status'];
+  var ELEMENT_IDS = ['banner-frame', 'demo-controls', 'location-switch', 'row-switch', 'image-switch', 'size-switch', 'replay-button', 'demo-status'];
 
   // Wires the page. env = { document, history, location, sizes }; everything the page does goes
   // through env, so a test can pass fakes. Throws a TypeError naming the id of a missing element.
@@ -765,7 +796,7 @@ Demo.NO_PROBLEMS_TEXT = 'No problems: the row is complete, the image loaded and 
       frame.parentNode.replaceChild(fresh, frame);
       frame = fresh;
       if (onFrame !== null) {
-        onFrame(frame);
+        onFrame(frame, copyState());
       }
     }
 
@@ -834,6 +865,13 @@ Demo.NO_PROBLEMS_TEXT = 'No problems: the row is complete, the image loaded and 
     }, function () {
       return state.broken;
     });
+    for (i2 = 0; i2 < Demo.IMAGE_MODES.length; i2++) {
+      (function (mode) {
+        addSwitchButton(els['image-switch'], mode.label, { image: mode.key }, function () {
+          return state.image === mode.key;
+        });
+      })(Demo.IMAGE_MODES[i2]);
+    }
     var offered = [];
     if (Array.isArray(sizes)) {
       for (i2 = 0; i2 < sizes.length; i2++) {
@@ -861,7 +899,7 @@ Demo.NO_PROBLEMS_TEXT = 'No problems: the row is complete, the image loaded and 
     setStatus('Showing');
     els['demo-controls'].hidden = false;
     if (!loaded && onFrame !== null) {
-      onFrame(frame);
+      onFrame(frame, copyState());
     }
 
     return {
@@ -895,9 +933,9 @@ Demo.NO_PROBLEMS_TEXT = 'No problems: the row is complete, the image loaded and 
       history: history,
       location: location,
       sizes: Demo.sizeNames(manifest),
-      onFrame: function (frame) {
+      onFrame: function (frame, state) {
         table.watch(frame);
-        problems.watch(frame);
+        problems.watch(frame, state);
       }
     });
   };

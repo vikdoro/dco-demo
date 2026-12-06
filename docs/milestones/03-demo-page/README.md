@@ -76,14 +76,14 @@ Done when:
 Depends on: 4.
 
 ## 6. Failing and slow image option
-Status: todo
+Status: done
 
-A demo-only option makes the banner's image fail (and, if static hosting allows a reliable way, hang until the timeout), so a reviewer can see the preload fallback that the fast SVGs never trigger.
+A demo-only option makes the banner's image fail, so a reviewer can see the preload fallback that the fast SVGs never trigger. A "slow" option was measured and dropped: on a static site the only way to make an image hang depends on the viewer's network (see the [spec](06-failing-and-slow-image-option.md#slow-measured-and-dropped)). Locally, `IMAGE_DELAY_MS` on the dev server still shows the 3 s timeout.
 
 Done when:
 - Tests show the demo-only parameter rewrites only the selected row's image URL, only for this option, and leaves every other field and row alone; the glue sits with the existing demo-only `?row=` code and says so in a comment.
-- In a browser, the failing-image option shows the no-image banner at once, and the page labels the option as a simulation. If a slow option is built, the banner appears after the 3 s timeout in the same fallback.
-- The spec states what was chosen for "slow" on a static site and why, or drops it and says so.
+- In a browser, the failing-image option shows the no-image banner at once, and the page labels the option as a simulation.
+- The spec states why "slow" was dropped on a static site.
 
 Depends on: 3.
 

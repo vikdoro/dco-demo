@@ -8,3 +8,5 @@ Ideas that came up while planning, parked for a later milestone.
 - **Animation differences per size** (milestone 2 cut line). Frames build up and nothing leaves the screen; replacing frames would need per-frame layouts.
 - **Budget check on top of the zips** (milestone 4). Milestone 3 writes the zips and the weight manifest; milestone 4 only adds the 150 KB failure, the static backup images and the rest.
 - **Demo page automation** (later). A headless-browser script that loads every combination and fails on any problem would replace the by-hand runs; out of scope for the demo.
+- **Slow image simulation** (later). Milestone 3 feature 6 dropped it: an unroutable address (TEST-NET-1) hangs only on some networks, and a service worker that delays one URL is too much for a 3 s delay. If it comes back, it's one entry in `Banner.SIMULATED_IMAGES` and one in `Demo.IMAGE_MODES`.
+- **Wrangler 404s** (milestone 4). The demo's failing-image option relies on a missing asset returning 404. Leave `not_found_handling` at its default; never `single-page-application`.

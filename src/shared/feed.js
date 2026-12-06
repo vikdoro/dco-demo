@@ -65,5 +65,8 @@ devDynamicContent.Vela_Air_Offers[3].Badge = "";
 // for that choice, and the chosen row is moved to index 0, the row the banner reads.
 // Row 3 is a deliberately broken test row: it shows what the validator does with a bad feed.
 devDynamicContent.Vela_Air_Offers = Banner.selectedRowFirst(window.location.search, devDynamicContent.Vela_Air_Offers);
+// Also demo only, with the ?row= step: ?image=fail swaps the shown row's image URL for one
+// that does not exist, so the demo page can show the no-image fallback. Simulated, never a real feed.
+devDynamicContent.Vela_Air_Offers = Banner.withSimulatedImage(window.location.search, devDynamicContent.Vela_Air_Offers);
 
 Enabler.setDevDynamicContent(devDynamicContent);
