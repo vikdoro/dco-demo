@@ -1,0 +1,72 @@
+/* Left to right: scene 0-180, headline/period 196-422, price 438-584, CTA/logo on the right.
+   Price right edge 584 = 728 - 16 (CTA margin) - 112 (widest CTA, "Jetzt buchen") - 16 gap. */
+.banner {
+  width: 728px;
+  height: 90px;
+}
+
+.scene {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 180px;
+  height: 90px;
+}
+
+.route {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  font-size: 11px;
+  line-height: 13px;
+}
+
+.logo {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  font-size: 12px;
+  line-height: 14px;
+}
+
+.badge {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  max-width: 164px;
+  font-size: 10px;
+  line-height: 12px;
+}
+
+.headline {
+  position: absolute;
+  top: 12px;
+  left: 196px;
+  width: 226px;
+  height: 42px;
+  font-size: 18px;
+}
+
+.period {
+  position: absolute;
+  top: 62px;
+  left: 196px;
+  width: 226px;
+  font-size: 12px;
+}
+
+.price {
+  position: absolute;
+  top: 30px;
+  left: 438px;
+  width: 146px;
+  font-size: 26px;
+}
+
+.cta {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  font-size: 13px;
+  line-height: 16px;
+}

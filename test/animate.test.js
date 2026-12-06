@@ -8,7 +8,10 @@ const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
 const ANIMATE_FILE = path.join(ROOT, 'src', 'shared', 'animate.js');
-const INDEX_FILE = path.join(ROOT, 'src', 'sizes', '300x250', 'index.html');
+// Every size under test (as in layout.test.js).
+const SIZES = ['300x250', '728x90'];
+const indexFile = (size) => path.join(ROOT, 'src', 'sizes', size, 'index.html');
+const INDEX_FILE = indexFile('300x250');
 const FRAME_NAMES = ['destination', 'offer', 'cta'];
 const FROM_PROPS = ['opacity', 'x', 'y', 'scale'];
 const EPS = 1e-9;
@@ -86,9 +89,9 @@ function fakeGsap() {
   return { gsap, log, timelines, Timeline };
 }
 
-// The class names of every element in the real 300x250 markup.
-function indexClasses() {
-  const html = fs.readFileSync(INDEX_FILE, 'utf8');
+// The class names of every element in a size's real markup (300x250 unless named).
+function indexClasses(size = '300x250') {
+  const html = fs.readFileSync(indexFile(size), 'utf8');
   const classes = new Set();
   for (const m of html.matchAll(/\bclass="([^"]*)"/g)) {
     for (const c of m[1].split(/\s+/)) if (c) classes.add(c);
@@ -249,10 +252,12 @@ test('FRAMES: the badge fades and slides in from the right after the price, endi
   assert.ok(offer.start + t.at + t.duration <= cta.start - 1, 'ends at least 1 s before the CTA frame');
 });
 
-test('FRAMES: every target exists in the 300x250 markup', () => {
-  const classes = indexClasses();
-  for (const fr of frames(loadAnimate())) {
-    for (const t of fr.tweens) assert.ok(classes.has(t.target.slice(1)), `${t.target} is in index.html`);
+test('FRAMES: every target exists in every size\'s markup', () => {
+  for (const size of SIZES) {
+    const classes = indexClasses(size);
+    for (const fr of frames(loadAnimate())) {
+      for (const t of fr.tweens) assert.ok(classes.has(t.target.slice(1)), `${size}: ${t.target} is in index.html`);
+    }
   }
 });
 

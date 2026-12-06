@@ -8,7 +8,11 @@ const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
 const SHARED = path.join(ROOT, 'src', 'shared');
-const INDEX_FILE = path.join(ROOT, 'src', 'sizes', '300x250', 'index.html');
+// Every size under test (as in layout.test.js). The tests default to 300x250; the
+// "every size" section at the end runs the whole flow against each size's markup.
+const SIZES = ['300x250', '728x90'];
+const indexFile = (size) => path.join(ROOT, 'src', 'sizes', size, 'index.html');
+const INDEX_FILE = indexFile('300x250');
 const MAIN_FILE = path.join(SHARED, 'main.js');
 const SCRIPTS = ['row.js', 'feed.js', 'offer.js', 'validate.js', 'startup.js', 'bind.js', 'fit.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
 const BROWSER_GLOBALS = ['window', 'location', 'document', 'studio', 'Enabler', 'Image', 'setTimeout', 'clearTimeout', 'gsap'];
@@ -149,11 +153,11 @@ function parseAttrs(text) {
   return attrs;
 }
 
-// Builds a fake DOM from the real 300x250 markup: the #banner root, as its
-// (flattened) children every later tag with a data-text/src/bg/requires binding, and as its
-// descendants every later tag (for querySelector('.class')).
-function fakeDocumentFromIndex() {
-  const html = fs.readFileSync(INDEX_FILE, 'utf8');
+// Builds a fake DOM from a size's real markup (300x250 unless named): the #banner root,
+// as its (flattened) children every later tag with a data-text/src/bg/requires binding,
+// and as its descendants every later tag (for querySelector('.class')).
+function fakeDocumentFromIndex(size = '300x250') {
+  const html = fs.readFileSync(indexFile(size), 'utf8');
   let root = null;
   const bound = [];
   const descendants = [];
@@ -317,8 +321,9 @@ function feedRow(search = '') {
 // options.gsap: false leaves the gsap global undefined (GSAP failed to load).
 // options.console: a console stand-in (none by default, like an old browser without one).
 // options.search: the page's location.search ('' or '?'-prefixed, still encoded); window is the global.
+// options.size: whose index.html the fake DOM is built from (default 300x250).
 function loadBanner(initial, options = {}) {
-  const dom = fakeDocumentFromIndex();
+  const dom = fakeDocumentFromIndex(options.size);
   const images = fakeImages();
   const timers = fakeTimers();
   const g = fakeGsap(dom.root);
@@ -862,3 +867,98 @@ test('clean rows give no fitting warning', () => {
     assert.deepEqual(c.warnings, [], `${search}: no warnings at all`);
   }
 });
+
+// --- every size (feature 6): the same scripts drive each size's own markup ---------------------
+
+// The fit limits a size's markup declares, read from the real file: offer key -> 'NNpx' maximum.
+function fitMaxOf(size) {
+  const html = fs.readFileSync(indexFile(size), 'utf8');
+  const max = {};
+  for (const m of html.matchAll(/<[a-z0-9]+\b([^>]*)>/gi)) {
+    const attrs = parseAttrs(m[1]);
+    if ('data-fit-max' in attrs) max[attrs['data-text']] = attrs['data-fit-max'] + 'px';
+  }
+  return max;
+}
+
+test('every size: the fitted elements are headline, price and period', () => {
+  for (const size of SIZES) {
+    assert.deepEqual(Object.keys(fitMaxOf(size)).sort(), ['headline', 'priceText', 'travelPeriod'], size);
+  }
+});
+
+const ROW_CASES = [
+  { row: 'en', index: 0, image: 'load', badge: true },
+  { row: 'de', index: 1, image: 'load', badge: false },
+  { row: 'hu', index: 2, image: 'load', badge: false },
+  { row: 'broken', index: 3, image: 'error', badge: false },
+];
+
+// Every feed row, in sheet order, with no query string.
+function allRows() {
+  const context = vm.createContext({ Enabler: { setDevDynamicContent() {} }, location: { search: '' } });
+  context.window = context;
+  for (const name of ['row.js', 'feed.js']) {
+    const file = path.join(SHARED, name);
+    vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
+  }
+  return context.devDynamicContent.Vela_Air_Offers;
+}
+
+for (const size of SIZES) {
+  for (const c of ROW_CASES) {
+    test(`${size} ?row=${c.row}: bound, fitted, revealed, animated and exiting with the shared scripts`, () => {
+      const row = allRows()[c.index];
+      const warn = fakeConsole();
+      const b = loadBanner({}, { size, search: '?row=' + c.row, console: warn.console });
+      startAll(b);
+
+      // Bound: market rows show every field; the broken row shows its defaults with the price hidden.
+      if (c.row !== 'broken') {
+        assertBoundRow(b, row);
+        assert.deepEqual(JSON.parse(JSON.stringify(b.context.Banner.offerProblems)), [], 'a clean row');
+      } else {
+        assert.equal(b.byKey('data-text', 'priceText')[0].hidden, true, 'broken: the price is hidden');
+        assert.ok(b.byKey('data-text', 'headline')[0].textContent.trim() !== '', 'broken: a default headline');
+        assert.ok(b.byKey('data-text', 'cta')[0].textContent.trim() !== '', 'broken: a default CTA');
+        assert.ok(b.context.Banner.offerProblems.length > 0, 'broken: the fixes are listed');
+      }
+
+      // Fitted before the reveal, at this size's maxima (the fake measurer always fits).
+      for (const [key, max] of Object.entries(fitMaxOf(size))) {
+        const e = b.byKey('data-text', key)[0];
+        if (e.hidden) {
+          assert.deepEqual(e.fontWrites, [], `${key}: hidden, so never sized`);
+          continue;
+        }
+        assert.equal(e.style.fontSize, max, `${key} at its ${size} maximum`);
+        for (const w of e.fontWrites) assert.equal(w.ready, false, `${key} fitted before is-ready`);
+      }
+      assert.deepEqual(JSON.parse(JSON.stringify(b.context.Banner.fitProblems)), [], 'nothing reported');
+      assert.equal(warn.warnings.filter((w) => /does not fit/.test(String(w[0]))).length, 0, 'no fitting warning');
+
+      // The badge only for the badged row.
+      const badge = badgeOf(b);
+      assert.equal(badge.hidden, !c.badge, 'badge shown only for the badged row');
+      assert.equal(badge.textContent, c.badge ? row.Badge : '');
+
+      // Preload settles, then reveal and one timeline over every FRAMES target.
+      assert.equal(b.root.classList.contains('is-ready'), false, 'not revealed before the image settles');
+      assert.equal(b.images[0].src, row.Destination_Image.Url, 'the row\'s scene is preloaded (broken: tried, then errors)');
+      fireImage(b, c.image);
+      assert.deepEqual(b.root.classes, c.image === 'load' ? ['is-ready'] : ['no-image', 'is-ready']);
+      assert.equal(b.timelines.length, 1, 'one timeline');
+      const froms = b.timelines[0].calls.filter((call) => call[0] === 'from');
+      const targets = [];
+      for (const fr of b.context.Banner.FRAMES) for (const t of fr.tweens) targets.push(t.target);
+      assert.equal(froms.length, targets.length, 'every FRAMES target was found in this markup');
+      for (let i = 0; i < froms.length; i++) {
+        assert.ok(b.byClass(targets[i].slice(1)).includes(froms[i][1]), `${targets[i]} tweens this size's element`);
+      }
+
+      // A click exits once to the row's URL (the default for the broken row).
+      b.root.dispatch('click');
+      assert.deepEqual(b.exits, [['Exit', c.row === 'broken' ? DEFAULT_EXIT : row.Exit_URL.Url]]);
+    });
+  }
+}

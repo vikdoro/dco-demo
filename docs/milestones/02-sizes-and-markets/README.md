@@ -71,7 +71,7 @@ Done when:
 Depends on: 3, 4.
 
 ## 6. 728x90 layout
-Status: todo
+Status: done
 
 A 728x90 size is added as its own `index.html` and `size.css` using the same shared scripts and stylesheet.
 

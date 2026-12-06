@@ -10,7 +10,8 @@ const { spawnSync } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
 const BUILD_FILE = path.join(ROOT, 'build', 'build.js');
-const SIZE = '300x250';
+// Every size under test (as in layout.test.js).
+const SIZES = ['300x250', '728x90'];
 const ENABLER_URL = 'https://s0.2mdn.net/ads/studio/Enabler.js';
 const GSAP_URL = 'https://s0.2mdn.net/ads/studio/cached_libs/gsap_3.14.2_min.js';
 
@@ -325,56 +326,76 @@ test('reference checker: reads html src/href and css url() forms', () => {
   assert.deepEqual(cssRefs('a{background:url(x.svg)} b{background:url( "y.png" )} c{src:url(\'z.woff2\')}'), ['x.svg', 'y.png', 'z.woff2']);
 });
 
-// --- The real 300x250 ------------------------------------------------------------------------
+// --- The real sizes -------------------------------------------------------------------------
 
-function buildReal() {
+test('real repo: listSizes finds exactly the sizes under test', () => {
+  assert.deepEqual(load().listSizes(ROOT), [...SIZES].sort());
+});
+
+function buildReal(size) {
   const outDir = tmpDir('dco-dist-');
-  const result = load().buildSize({ root: ROOT, size: SIZE, outDir });
-  return { outDir, dir: path.join(outDir, SIZE), result };
+  const result = load().buildSize({ root: ROOT, size, outDir });
+  return { outDir, dir: path.join(outDir, size), result };
 }
 
-test('real build: index.html is byte-identical to the source', () => {
-  const { dir } = buildReal();
-  assert.deepEqual(fs.readFileSync(path.join(dir, 'index.html')), fs.readFileSync(path.join(ROOT, 'src', 'sizes', SIZE, 'index.html')));
-});
+for (const SIZE of SIZES) {
+  test(`real build ${SIZE}: index.html is byte-identical to the source`, () => {
+    const { dir } = buildReal(SIZE);
+    assert.deepEqual(fs.readFileSync(path.join(dir, 'index.html')), fs.readFileSync(path.join(ROOT, 'src', 'sizes', SIZE, 'index.html')));
+  });
 
-test('real build: every shared and size file is copied, size wins, no dotfiles', () => {
-  const { dir, result } = buildReal();
-  const sharedDir = path.join(ROOT, 'src', 'shared');
-  const sizeDir = path.join(ROOT, 'src', 'sizes', SIZE);
-  const shared = visible(walk(sharedDir));
-  const own = visible(walk(sizeDir));
-  const expected = [...new Set([...shared, ...own])].sort();
-  assert.deepEqual(walk(dir), expected);
-  assert.deepEqual(result.files, expected);
-  for (const rel of expected) {
-    const source = own.includes(rel) ? path.join(sizeDir, rel) : path.join(sharedDir, rel);
-    assert.deepEqual(fs.readFileSync(path.join(dir, rel)), fs.readFileSync(source), `${rel} copied unchanged`);
-  }
-  for (const rel of ['index.html', 'size.css', 'banner.css', 'row.js', 'feed.js', 'main.js', 'images/rome.svg']) {
-    assert.ok(expected.includes(rel), `${rel} is in the build`);
-  }
-});
+  test(`real build ${SIZE}: every shared and size file is copied, size wins, no dotfiles`, () => {
+    const { dir, result } = buildReal(SIZE);
+    const sharedDir = path.join(ROOT, 'src', 'shared');
+    const sizeDir = path.join(ROOT, 'src', 'sizes', SIZE);
+    const shared = visible(walk(sharedDir));
+    const own = visible(walk(sizeDir));
+    const expected = [...new Set([...shared, ...own])].sort();
+    assert.deepEqual(walk(dir), expected);
+    assert.deepEqual(result.files, expected);
+    for (const rel of expected) {
+      const source = own.includes(rel) ? path.join(sizeDir, rel) : path.join(sharedDir, rel);
+      assert.deepEqual(fs.readFileSync(path.join(dir, rel)), fs.readFileSync(source), `${rel} copied unchanged`);
+    }
+    for (const rel of ['index.html', 'size.css', 'banner.css', 'row.js', 'feed.js', 'fit.js', 'main.js', 'images/rome.svg', 'images/barcelona.svg', 'images/lisbon.svg']) {
+      assert.ok(expected.includes(rel), `${rel} is in the build`);
+    }
+  });
 
-test('real build: the overlay agrees with the dev server for every file', () => {
-  const { resolveFile } = require(path.join(ROOT, 'build', 'serve.js'));
-  const files = load().sizeFiles(ROOT, SIZE);
-  for (const [rel, source] of files) {
-    assert.equal(resolveFile(ROOT, `/${SIZE}/${rel}`), source, `/${SIZE}/${rel}`);
-  }
-});
+  test(`real build ${SIZE}: the overlay agrees with the dev server for every file`, () => {
+    const { resolveFile } = require(path.join(ROOT, 'build', 'serve.js'));
+    const files = load().sizeFiles(ROOT, SIZE);
+    for (const [rel, source] of files) {
+      assert.equal(resolveFile(ROOT, `/${SIZE}/${rel}`), source, `/${SIZE}/${rel}`);
+    }
+  });
 
-test('real build: every reference stays inside dist/300x250 (Google-hosted scripts excepted)', () => {
-  const { dir } = buildReal();
-  assert.deepEqual(bannerProblems(dir), []);
-  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
-  assert.ok(htmlRefs(html).includes(ENABLER_URL), 'the Enabler is still loaded');
-  assert.ok(htmlRefs(html).includes(GSAP_URL), 'Google-hosted GSAP is loaded');
-  assert.ok(htmlRefs(html).length >= 7, 'scripts and stylesheets were found by the checker');
+  test(`real build ${SIZE}: every reference stays inside dist/${SIZE} (Google-hosted scripts excepted)`, () => {
+    const { dir } = buildReal(SIZE);
+    assert.deepEqual(bannerProblems(dir), []);
+    const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+    assert.ok(htmlRefs(html).includes(ENABLER_URL), 'the Enabler is still loaded');
+    assert.ok(htmlRefs(html).includes(GSAP_URL), 'Google-hosted GSAP is loaded');
+    assert.ok(htmlRefs(html).length >= 7, 'scripts and stylesheets were found by the checker');
+  });
+}
+
+test('real build: a size has only index.html and size.css of its own; every other file is the shared one, byte for byte', () => {
+  const built = SIZES.map((size) => buildReal(size).dir);
+  const base = walk(built[0]);
+  for (let i = 1; i < built.length; i++) {
+    assert.deepEqual(walk(built[i]), base, `${SIZES[i]} has the same file list as ${SIZES[0]}`);
+  }
+  for (const rel of base.filter((r) => r !== 'index.html' && r !== 'size.css')) {
+    const shared = fs.readFileSync(path.join(ROOT, 'src', 'shared', ...rel.split('/')));
+    for (let i = 0; i < built.length; i++) {
+      assert.deepEqual(fs.readFileSync(path.join(built[i], ...rel.split('/'))), shared, `${SIZES[i]}/${rel} is the shared file`);
+    }
+  }
 });
 
 test('real build: a broken reference in the built folder is caught', () => {
-  const { dir } = buildReal();
+  const { dir } = buildReal('300x250');
   fs.rmSync(path.join(dir, 'images', 'rome.svg'));
   fs.appendFileSync(path.join(dir, 'banner.css'), '\n.x{background:url(../outside.png)}\n');
   const problems = bannerProblems(dir);
@@ -386,7 +407,12 @@ test('CLI: node build/build.js <outDir> builds every size there and exits 0', ()
   const outDir = tmpDir('dco-cli-');
   const run = spawnSync(process.execPath, [BUILD_FILE, outDir], { cwd: ROOT, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /300x250/);
-  assert.ok(fs.statSync(path.join(outDir, SIZE, 'index.html')).isFile());
-  assert.deepEqual(walk(path.join(outDir, SIZE)), [...load().sizeFiles(ROOT, SIZE).keys()]);
+  const lines = run.stdout.trim().split('\n');
+  assert.equal(lines.length, SIZES.length, 'one line per size');
+  for (const SIZE of SIZES) {
+    const count = load().sizeFiles(ROOT, SIZE).size;
+    assert.ok(lines.some((l) => l.endsWith(SIZE + ': ' + count + ' files')), `a "${SIZE}: ${count} files" line`);
+    assert.ok(fs.statSync(path.join(outDir, SIZE, 'index.html')).isFile());
+    assert.deepEqual(walk(path.join(outDir, SIZE)), [...load().sizeFiles(ROOT, SIZE).keys()]);
+  }
 });
