@@ -239,3 +239,42 @@ body {
 .problem-wait {
   color: var(--muted);
 }
+
+.size-weight {
+  align-self: center;
+  margin-right: 8px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.size-note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.switch-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.download-links {
+  column-gap: 14px;
+}
+
+.download-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.download-link:focus-visible {
+  outline: 3px solid #2f6fde;
+  outline-offset: 2px;
+}

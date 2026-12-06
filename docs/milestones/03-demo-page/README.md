@@ -100,7 +100,7 @@ Done when:
 Depends on: 1.
 
 ## 8. Weights and downloads on the page
-Status: todo
+Status: done
 
 The page shows each size's zipped weight beside its switch and a download link for its zip.
 

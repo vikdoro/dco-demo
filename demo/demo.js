@@ -54,6 +54,18 @@
 //                                       which polls like the feed table (one private shared poller) and lists
 //                                       the lines; a newer watch drops an older one. watch(frame, state) also
 //                                       notes whether state.image is a non-default (simulated) image mode
+// Weights and downloads (feature 8), from the build manifest's bytes and zip entries:
+//   Demo.KB                             1000 bytes: the one KB the labels use, and milestone 4's 150 KB budget
+//   Demo.formatWeight(bytes)            '19.0 KB' (rounded up to one decimal) for a whole number of bytes, else '' (pure)
+//   Demo.sizeInfo(manifest)             new { size, bytes, label, href } per size of sizeNames, first entry wins; bytes
+//                                       is null and label '' without a valid weight (pure)
+//   env.sizeInfo (createController)     optional sizeInfo array: a size with a label gets a span.size-weight after
+//                                       its button (button aria-describedby points at it and #size-note); the
+//                                       #size-note line is shown only when at least one weight is
+//   Demo.zipHref(entry)                 entry.zip only when it is exactly 'zips/<size>.zip' of the entry's own size,
+//                                       else '' (pure)
+//   Demo.createDownloads(env)           env = { document, sizeInfo }; one a.download-link per size with a checked
+//                                       href in #download-links, shows #downloads; returns the number of links
 var Demo = Demo || {};
 
 Demo.LOCATIONS = [ // viewer location -> ?row= key of the banner; order = button order
@@ -68,6 +80,8 @@ Demo.IMAGE_MODES = [ // the first entry is the default ("no change"); add a mode
   { key: 'none', label: 'Normal image' },
   { key: 'fail', label: 'Failing image (simulated)' }
 ];
+
+Demo.KB = 1000; // bytes in one KB: the weight labels and milestone 4's 150 KB budget (150 * KB bytes) both use it
 
 Demo.FEED_NAME = 'Vela_Air_Offers';
 Demo.FEED_FIELDS = [ // plan order; kind 'url' = Studio's { Url } object
@@ -171,6 +185,56 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
       }
     }
     return names;
+  };
+
+  // '<int>.<digit> KB' with the weight rounded up to one decimal (18927 -> '19.0 KB'), so a label never
+  // understates the weight. '' unless bytes is a number that is a whole number from 0 to 2^53 - 1.
+  // Integer arithmetic only, so float rounding cannot change a label.
+  Demo.formatWeight = function (bytes) {
+    if (typeof bytes !== 'number' || bytes !== bytes || bytes < 0 || bytes > 9007199254740991 || bytes % 1 !== 0) {
+      return '';
+    }
+    var tenths = Math.ceil(bytes * 10 / Demo.KB);
+    return Math.floor(tenths / 10) + '.' + (tenths % 10) + ' KB';
+  };
+
+  // entry.zip when it is exactly 'zips/<size>.zip' of the entry's own size, else ''. Feature 7 writes
+  // exactly that, so every other string (absolute, '..', a query, another size's zip) is rejected.
+  Demo.zipHref = function (entry) {
+    if (entry === null || typeof entry !== 'object') {
+      return '';
+    }
+    var size = entry.size;
+    if (typeof size !== 'string' || !/^\d+x\d+$/.test(size) || entry.zip !== 'zips/' + size + '.zip') {
+      return '';
+    }
+    return entry.zip;
+  };
+
+  // One new { size, bytes, label, href } per name of sizeNames(manifest), in that order, from the first
+  // manifest entry of each size. bytes is null and label '' when the entry has no valid weight; href is ''
+  // when it has no valid zip. A missing or malformed manifest gives [].
+  Demo.sizeInfo = function (manifest) {
+    var info = [];
+    var names = Demo.sizeNames(manifest);
+    for (var i = 0; i < names.length; i++) {
+      var entry = null;
+      for (var j = 0; j < manifest.sizes.length; j++) {
+        var candidate = manifest.sizes[j];
+        if (candidate !== null && typeof candidate === 'object' && candidate.size === names[i]) {
+          entry = candidate;
+          break;
+        }
+      }
+      var label = Demo.formatWeight(entry.bytes);
+      info.push({
+        size: names[i],
+        bytes: label === '' ? null : entry.bytes,
+        label: label,
+        href: Demo.zipHref(entry)
+      });
+    }
+    return info;
   };
 
   // A new valid state from anything: only own properties are read, extra keys are dropped, each
@@ -740,7 +804,7 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
     return { watch: watch };
   };
 
-  var ELEMENT_IDS = ['banner-frame', 'demo-controls', 'location-switch', 'row-switch', 'image-switch', 'size-switch', 'replay-button', 'demo-status'];
+  var ELEMENT_IDS = ['banner-frame', 'demo-controls', 'location-switch', 'row-switch', 'image-switch', 'size-switch', 'replay-button', 'demo-status', 'size-note'];
 
   // Wires the page. env = { document, history, location, sizes }; everything the page does goes
   // through env, so a test can pass fakes. Throws a TypeError naming the id of a missing element.
@@ -750,6 +814,7 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
     var loc = env.location;
     var sizes = env.sizes;
     var onFrame = typeof env.onFrame === 'function' ? env.onFrame : null;
+    var sizeInfo = Array.isArray(env.sizeInfo) ? env.sizeInfo : [];
     var els = {};
     var i;
     for (i = 0; i < ELEMENT_IDS.length; i++) {
@@ -850,6 +915,18 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
       });
       container.appendChild(b);
       pressedRules.push({ el: b, isPressed: isPressed });
+      return b;
+    }
+
+    // The label of the first sizeInfo entry for size, '' when there is none to show.
+    function weightLabel(size) {
+      for (var k = 0; k < sizeInfo.length; k++) {
+        var entry = sizeInfo[k];
+        if (entry !== null && typeof entry === 'object' && entry.size === size) {
+          return typeof entry.label === 'string' ? entry.label : '';
+        }
+      }
+      return '';
     }
 
     var i2;
@@ -880,13 +957,25 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
         }
       }
     }
+    var weights = 0;
     for (i2 = 0; i2 < offered.length; i2++) {
       (function (size) {
-        addSwitchButton(els['size-switch'], size, { size: size }, function () {
+        var b = addSwitchButton(els['size-switch'], size, { size: size }, function () {
           return state.size === size;
         });
+        var label = weightLabel(size);
+        if (label !== '') {
+          var weight = doc.createElement('span');
+          weight.setAttribute('id', 'size-weight-' + size);
+          weight.setAttribute('class', 'size-weight');
+          weight.textContent = label;
+          els['size-switch'].appendChild(weight);
+          b.setAttribute('aria-describedby', 'size-weight-' + size + ' size-note');
+          weights += 1;
+        }
       })(offered[i2]);
     }
+    els['size-note'].hidden = weights === 0;
     els['replay-button'].addEventListener('click', function () {
       replay();
     });
@@ -912,6 +1001,46 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
     };
   };
 
+  var DOWNLOAD_IDS = ['downloads', 'download-links'];
+
+  // The download links. env = { document, sizeInfo }; everything goes through env. Throws a TypeError naming
+  // the id of a missing element. Adds one a.download-link per size (the first entry of each) whose href passes
+  // Demo.zipHref, shows #downloads when there is at least one, and returns how many links it made.
+  Demo.createDownloads = function (env) {
+    var doc = env.document;
+    var els = {};
+    for (var i = 0; i < DOWNLOAD_IDS.length; i++) {
+      els[DOWNLOAD_IDS[i]] = doc.getElementById(DOWNLOAD_IDS[i]);
+      if (els[DOWNLOAD_IDS[i]] === null || els[DOWNLOAD_IDS[i]] === undefined) {
+        throw new TypeError('the demo page has no #' + DOWNLOAD_IDS[i]);
+      }
+    }
+    var list = Array.isArray(env.sizeInfo) ? env.sizeInfo : [];
+    var linked = [];
+    for (var k = 0; k < list.length; k++) {
+      var entry = list[k];
+      if (entry === null || typeof entry !== 'object' || linked.indexOf(entry.size) !== -1) {
+        continue;
+      }
+      var href = Demo.zipHref({ size: entry.size, zip: entry.href });
+      if (href === '') {
+        continue;
+      }
+      linked.push(entry.size);
+      var a = doc.createElement('a');
+      a.setAttribute('class', 'download-link');
+      a.setAttribute('href', href);
+      a.setAttribute('download', '');
+      a.textContent = entry.size + '.zip';
+      if (typeof entry.label === 'string' && entry.label !== '') {
+        a.setAttribute('aria-label', entry.size + '.zip, ' + entry.label + ' zipped');
+      }
+      els['download-links'].appendChild(a);
+    }
+    els['downloads'].hidden = linked.length === 0;
+    return linked.length;
+  };
+
   // Starts the page: the only code that reads the browser globals, at call time.
   Demo.start = function () {
     var manifest = typeof DemoManifest === 'undefined' ? undefined : DemoManifest;
@@ -926,13 +1055,16 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
         clearFn(id);
       }
     };
+    var info = Demo.sizeInfo(manifest);
     var table = Demo.createFeedTable(timerEnv);
     var problems = Demo.createProblemList(timerEnv);
+    Demo.createDownloads({ document: document, sizeInfo: info });
     return Demo.createController({
       document: document,
       history: history,
       location: location,
       sizes: Demo.sizeNames(manifest),
+      sizeInfo: info,
       onFrame: function (frame, state) {
         table.watch(frame);
         problems.watch(frame, state);

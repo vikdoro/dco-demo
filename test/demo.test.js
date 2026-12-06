@@ -2806,3 +2806,409 @@ test('Demo.start: passes the state to the problem list; the failing image works 
   assert.equal(page.doc.getElementById('demo-status').textContent, 'Showing Budapest, 300x250, Failing image (simulated)');
   assert.deepEqual(Object.keys(context).sort(), ['Demo', 'DemoManifest', 'clearTimeout', 'document', 'history', 'location', 'setTimeout']);
 });
+
+// --- weights and downloads (milestone 3, feature 8) --------------------------------------------
+// See docs/milestones/03-demo-page/08-weights-and-downloads-on-the-page.md. Two parts:
+//   part 1, weights: Demo.KB, Demo.formatWeight, Demo.sizeInfo (size, bytes, label), the weight beside
+//     each size button and the #size-note line;
+//   part 2, download links (the cut line): Demo.zipHref, sizeInfo's href, Demo.createDownloads, #downloads.
+// To cut the links, delete the "part 2" block below with the code it tests; part 1 stands alone.
+
+// The build's manifest entries as measured on 2026-12-06 (feature 7), and the dev server's.
+const BUILT_ENTRIES = [
+  { size: '300x250', bytes: 18927, zip: 'zips/300x250.zip' },
+  { size: '300x600', bytes: 18971, zip: 'zips/300x600.zip' },
+  { size: '728x90', bytes: 18981, zip: 'zips/728x90.zip' },
+];
+
+// DemoManifest as the real manifest.js text defines it (build/build.js manifestSource).
+function manifestOf(items) {
+  const { manifestSource } = require(path.join(ROOT, 'build', 'build.js'));
+  const context = vm.createContext({});
+  vm.runInContext(manifestSource(items), context);
+  return context.DemoManifest;
+}
+
+function pick(list, keys) {
+  return list.map((item) => Object.fromEntries(keys.map((k) => [k, item[k]])));
+}
+
+function startWithInfo(manifest, search = '', options = {}) {
+  const context = options.trapped ? loadTrappedWithHistory() : load();
+  const Demo = context.Demo;
+  const page = fakePage(PAGE_URL + search);
+  const sizeInfo = 'sizeInfo' in options ? options.sizeInfo : Demo.sizeInfo(manifest);
+  const controller = Demo.createController({ document: page.doc, history: page.history, location: page.location, sizes: Demo.sizeNames(manifest), sizeInfo });
+  return { Demo, controller, sizeInfo, ...page };
+}
+
+// The #size-switch children as 'BUTTON:300x250' / 'SPAN:19.0 KB', in order.
+function sizeRow(page) {
+  return page.doc.getElementById('size-switch').children.map((el) => `${el.tagName}:${el.textContent}`);
+}
+
+// Runs the page like the browser does: manifest.js (if any), then demo.js, with the page's globals.
+function startPage(manifestText, url = PAGE_URL) {
+  const page = fakePage(url);
+  const context = vm.createContext({ document: page.doc, history: page.history, location: page.location, setTimeout() { return 1; }, clearTimeout() {} });
+  if (manifestText !== null) {
+    vm.runInContext(manifestText, context);
+  }
+  vm.runInContext(read(SCRIPT_FILE), context, { filename: SCRIPT_FILE });
+  return { context, ...page };
+}
+
+// --- part 1: weights ---
+
+test('Demo.KB is 1000 bytes, the one KB the labels and milestone 4\'s 150 KB budget use', () => {
+  const { Demo } = load();
+  assert.equal(Demo.KB, 1000);
+  assert.equal(typeof Demo.formatWeight, 'function');
+  assert.equal(typeof Demo.sizeInfo, 'function');
+});
+
+test('Demo.formatWeight: bytes / 1000 rounded up to one decimal, always one decimal, then " KB"', () => {
+  const { Demo } = load();
+  const cases = [
+    [18927, '19.0 KB'], [18971, '19.0 KB'], [18900, '18.9 KB'], [18901, '19.0 KB'], [21400, '21.4 KB'], [21351, '21.4 KB'],
+    [150000, '150.0 KB'], [150001, '150.1 KB'], [149901, '150.0 KB'], [99999, '100.0 KB'], [1234567, '1234.6 KB'],
+    [0, '0.0 KB'], [1, '0.1 KB'], [100, '0.1 KB'], [101, '0.2 KB'], [812, '0.9 KB'], [999, '1.0 KB'], [1000, '1.0 KB'],
+  ];
+  for (const [bytes, label] of cases) {
+    assert.equal(Demo.formatWeight(bytes), label, String(bytes));
+  }
+});
+
+test('Demo.formatWeight: a label never understates the weight and is at most 0.1 KB over; within the budget exactly when the bytes are', () => {
+  const { Demo } = load();
+  const samples = [];
+  for (let b = 0; b <= 3000; b++) samples.push(b);
+  for (let b = 149000; b <= 151000; b++) samples.push(b);
+  for (let i = 0; i < 2000; i++) samples.push(Math.floor(Math.random() * 10_000_000));
+  for (const bytes of samples) {
+    const label = Demo.formatWeight(bytes);
+    assert.match(label, /^\d+\.\d KB$/, String(bytes));
+    const tenths = Number(label.replace('.', '').replace(' KB', ''));
+    assert.ok(tenths * 100 >= bytes && tenths * 100 < bytes + 100, `${bytes} -> ${label}`);
+    assert.equal(tenths <= 1500, bytes <= 150000, `${bytes} -> ${label} against 150 KB`);
+  }
+});
+
+test('Demo.formatWeight: anything but a whole number of bytes from 0 to 2^53 - 1 gives no label, never throws', () => {
+  const { Demo } = load();
+  const bad = [undefined, null, NaN, Infinity, -Infinity, -1, -0.5, 1.5, 18927.2, 2 ** 53, '18927', '', true, {}, [], [18927], new Number(18927), { valueOf: () => 18927 }];
+  for (const value of bad) {
+    assert.equal(Demo.formatWeight(value), '', String(value));
+  }
+  assert.equal(Demo.formatWeight(Number.MAX_SAFE_INTEGER), '9007199254741.0 KB');
+  assert.equal(Demo.formatWeight(), '');
+});
+
+test('Demo.sizeInfo: the built manifest gives one { size, bytes, label } per size, in manifest order', () => {
+  const { Demo } = load();
+  const info = Demo.sizeInfo(manifestOf(BUILT_ENTRIES));
+  assert.deepEqual(pick(plain(info), ['size', 'bytes', 'label']), [
+    { size: '300x250', bytes: 18927, label: '19.0 KB' },
+    { size: '300x600', bytes: 18971, label: '19.0 KB' },
+    { size: '728x90', bytes: 18981, label: '19.0 KB' },
+  ]);
+  assert.deepEqual(info.map((i) => i.size), Demo.sizeNames(manifestOf(BUILT_ENTRIES)));
+});
+
+test('Demo.sizeInfo: the dev manifest (sizes only) gives no weights; a missing or malformed manifest gives []', () => {
+  const { Demo } = load();
+  assert.deepEqual(pick(plain(Demo.sizeInfo(manifestOf(SIZES))), ['size', 'bytes', 'label']), SIZES.map((size) => ({ size, bytes: null, label: '' })));
+  for (const manifest of [undefined, null, 0, 'x', [], {}, { sizes: null }, { sizes: {} }, { sizes: [] }, { sizes: [null, 1, 'x', { size: 'big' }] }]) {
+    assert.deepEqual(plain(Demo.sizeInfo(manifest)), [], JSON.stringify(manifest));
+  }
+});
+
+test('Demo.sizeInfo: an entry with bad bytes has no label (not a broken one); the first entry of a size wins', () => {
+  const { Demo } = load();
+  const manifest = { sizes: [
+    { size: '300x250', bytes: '18927' },
+    { size: '300x600', bytes: -5 },
+    { size: '728x90', bytes: NaN },
+    { size: '160x600', bytes: 1.5 },
+    { size: '320x50', bytes: Infinity },
+    { size: '970x250', bytes: null },
+    { size: '300x50', bytes: 4321 },
+    { size: '300x250', bytes: 18927 },
+    { size: 'nope', bytes: 1 },
+    null,
+  ] };
+  const info = plain(Demo.sizeInfo(manifest));
+  assert.deepEqual(pick(info, ['size', 'bytes', 'label']), [
+    { size: '300x250', bytes: null, label: '' },
+    { size: '300x600', bytes: null, label: '' },
+    { size: '728x90', bytes: null, label: '' },
+    { size: '160x600', bytes: null, label: '' },
+    { size: '320x50', bytes: null, label: '' },
+    { size: '970x250', bytes: null, label: '' },
+    { size: '300x50', bytes: 4321, label: '4.4 KB' },
+  ]);
+});
+
+test('Demo.sizeInfo reads only its argument, does not change it, and returns new objects each call', () => {
+  const context = loadTrappedWithHistory();
+  const manifest = manifestOf(BUILT_ENTRIES);
+  const before = JSON.stringify(manifest);
+  const a = context.Demo.sizeInfo(manifest);
+  const b = context.Demo.sizeInfo(manifest);
+  assert.equal(JSON.stringify(manifest), before);
+  assert.notEqual(a, b);
+  assert.notEqual(a[0], b[0]);
+  assert.deepEqual(plain(a), plain(b));
+  assert.equal(JSON.stringify(context.Demo.sizeNames(manifest)), JSON.stringify(SIZES), 'sizeNames unchanged');
+});
+
+test('demo/index.html: a hidden one-line note says the weights are zipped and leave out the libraries Google hosts', () => {
+  const html = read(HTML_FILE);
+  const controls = /<section id="demo-controls"[^>]*>([\s\S]*?)<\/section>/.exec(html)[1];
+  const m = /<p id="size-note" class="size-note" hidden>([^<]+)<\/p>/.exec(controls);
+  assert.ok(m, 'a #size-note paragraph, hidden until a weight is shown');
+  assert.ok(controls.indexOf('id="demo-status"') < controls.indexOf('id="size-note"'), 'after the status line');
+  assert.match(m[1], /zipped/i);
+  assert.match(m[1], /Google hosts/);
+  assert.ok(m[1].length <= 100, 'one short line');
+  assert.match(controls, /<fieldset class="switch">\s*<legend>Size<\/legend>\s*<div id="size-switch" class="switch-buttons"><\/div>\s*<\/fieldset>/, 'the Size group is unchanged');
+  assert.doesNotMatch(html, /\d+(\.\d)? ?KB/, 'no weight is written in the page: it comes from the manifest');
+});
+
+test('demo/demo.css: the weight label and the note have their own rules, and the label never breaks inside', () => {
+  const css = read(STYLE_FILE);
+  const weight = /\.size-weight\s*\{([^}]*)\}/.exec(css);
+  assert.ok(weight, '.size-weight rule');
+  assert.match(weight[1], /white-space:\s*nowrap/);
+  assert.match(css, /\.size-note\s*\{/);
+});
+
+test('controller: with the built manifest each size button is followed by its weight, and the buttons stay exactly the size names', () => {
+  const page = startWithInfo(manifestOf(BUILT_ENTRIES));
+  assert.deepEqual(sizeRow(page), ['BUTTON:300x250', 'SPAN:19.0 KB', 'BUTTON:300x600', 'SPAN:19.0 KB', 'BUTTON:728x90', 'SPAN:19.0 KB']);
+  for (const size of SIZES) {
+    const b = button(page, 'size-switch', size);
+    assert.equal(b.textContent, size, 'the button text is the size name only');
+    const weight = page.doc.getElementById(`size-weight-${size}`);
+    assert.ok(weight, `#size-weight-${size}`);
+    assert.equal(weight.tagName, 'SPAN');
+    assert.equal(weight.getAttribute('class'), 'size-weight');
+    assert.equal(weight.parentNode, page.doc.getElementById('size-switch'));
+    assert.equal(b.getAttribute('aria-describedby'), `size-weight-${size} size-note`);
+  }
+  assert.equal(page.doc.getElementById('size-note').hidden, false, 'the note is shown with the weights');
+  assert.deepEqual(pressedMap(page, 'size-switch'), { '300x250': 'true', '300x600': 'false', '728x90': 'false' });
+  button(page, 'size-switch', '728x90').click();
+  assert.equal(frameOf(page).getAttribute('src'), '728x90/?row=en');
+  assert.deepEqual(pressedMap(page, 'size-switch'), { '300x250': 'false', '300x600': 'false', '728x90': 'true' });
+  assert.equal(page.doc.getElementById('size-weight-728x90').hasAttribute('aria-pressed'), false, 'a weight is not a switch');
+  assert.deepEqual(sizeRow(page).length, 6, 'a switch does not add or remove weights');
+});
+
+test('controller: the dev manifest (no bytes) shows the size buttons with no weight, no description and no note', () => {
+  const page = startWithInfo(manifestOf(SIZES));
+  assert.deepEqual(sizeRow(page), SIZES.map((s) => `BUTTON:${s}`));
+  for (const b of buttons(page, 'size-switch')) {
+    assert.equal(b.hasAttribute('aria-describedby'), false);
+  }
+  assert.equal(page.doc.getElementById('size-note').hidden, true);
+});
+
+test('controller: only sizes with a label get one; odd or missing sizeInfo never shows a broken label or throws', () => {
+  const manifest = { sizes: [{ size: '300x250', bytes: 18927 }, { size: '300x600' }, { size: '728x90', bytes: 'heavy' }] };
+  const page = startWithInfo(manifest);
+  assert.deepEqual(sizeRow(page), ['BUTTON:300x250', 'SPAN:19.0 KB', 'BUTTON:300x600', 'BUTTON:728x90']);
+  assert.equal(page.doc.getElementById('size-note').hidden, false);
+  for (const sizeInfo of [undefined, null, 'x', {}, [null, 1, 'x', { size: '300x250' }, { size: '300x250', label: 42 }, { size: '300x250', label: '' }]]) {
+    const odd = startWithInfo(manifestOf(BUILT_ENTRIES), '', { sizeInfo });
+    assert.deepEqual(sizeRow(odd), SIZES.map((s) => `BUTTON:${s}`), String(JSON.stringify(sizeInfo)));
+    assert.equal(odd.doc.getElementById('size-note').hidden, true);
+  }
+  const other = startWithInfo(manifestOf(['300x250']), '', { sizeInfo: [{ size: '728x90', label: '19.0 KB' }, { size: '300x250', label: '7.5 KB' }, { size: '300x250', label: '9.9 KB' }] });
+  assert.deepEqual(sizeRow(other), ['BUTTON:300x250', 'SPAN:7.5 KB'], 'a label only for an offered size, the first entry wins');
+});
+
+test('controller: a page without #size-note throws a TypeError naming it', () => {
+  const { Demo } = load();
+  const page = fakePage();
+  const note = page.doc.getElementById('size-note');
+  assert.ok(note, 'the page has #size-note');
+  note.parentNode.removeChild(note);
+  assert.throws(() => Demo.createController({ document: page.doc, history: page.history, location: page.location, sizes: SIZES }),
+    (err) => err.name === 'TypeError' && err.message.includes('size-note')); // a TypeError of the vm context
+  assert.deepEqual(page.loads, []);
+});
+
+test('controller: the weights read only the env, never the page globals', () => {
+  const page = startWithInfo(manifestOf(BUILT_ENTRIES), '?size=728x90', { trapped: true });
+  assert.equal(page.doc.getElementById('size-weight-728x90').textContent, '19.0 KB');
+  button(page, 'size-switch', '300x600').click();
+  assert.equal(page.controller.getState().size, '300x600');
+});
+
+test('Demo.start: the build manifest shows a weight beside each size; the dev manifest and a missing one show none', () => {
+  const { manifestSource } = require(path.join(ROOT, 'build', 'build.js'));
+  const built = startPage(manifestSource(BUILT_ENTRIES));
+  assert.deepEqual(sizeRow(built), ['BUTTON:300x250', 'SPAN:19.0 KB', 'BUTTON:300x600', 'SPAN:19.0 KB', 'BUTTON:728x90', 'SPAN:19.0 KB']);
+  assert.equal(built.doc.getElementById('size-note').hidden, false);
+  const dev = startPage(manifestSource(SIZES));
+  assert.deepEqual(sizeRow(dev), SIZES.map((s) => `BUTTON:${s}`));
+  assert.equal(dev.doc.getElementById('size-note').hidden, true);
+  const missing = startPage(null);
+  assert.deepEqual(sizeRow(missing), []);
+  assert.equal(missing.doc.getElementById('size-note').hidden, true);
+  assert.deepEqual(plain(missing.context.Demo.controller.getState()), DEFAULT_STATE);
+});
+
+test('real build: the page shows each size\'s weight from dist/manifest.js, and it is the zip\'s real size', () => {
+  const os = require('node:os');
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dco-demo-weights-'));
+  try {
+    require(path.join(ROOT, 'build', 'build.js')).build({ root: ROOT, outDir });
+    const page = startPage(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8'));
+    const { Demo } = page.context;
+    for (const size of Demo.sizeNames(page.context.DemoManifest)) {
+      const bytes = fs.statSync(path.join(outDir, 'zips', `${size}.zip`)).size;
+      assert.equal(page.doc.getElementById(`size-weight-${size}`).textContent, Demo.formatWeight(bytes), size);
+      assert.ok(bytes < 150000, `${size} is within the 150 KB budget`);
+    }
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+// --- part 2: download links (the cut line: delete this block with the links) ---
+
+test('Demo.zipHref: exactly zips/<size>.zip of the entry\'s own size, else no link', () => {
+  const { Demo } = load();
+  assert.equal(typeof Demo.zipHref, 'function');
+  for (const entry of BUILT_ENTRIES) {
+    assert.equal(Demo.zipHref(entry), entry.zip);
+  }
+  assert.equal(Demo.zipHref({ size: '300x250', zip: 'zips/300x250.zip' }), 'zips/300x250.zip', 'bytes are not needed');
+  const bad = [
+    undefined, null, 'zips/300x250.zip', [], {}, { size: '300x250' }, { size: '300x250', zip: null }, { size: '300x250', zip: 1 },
+    { zip: 'zips/300x250.zip' }, { size: 'big', zip: 'zips/big.zip' }, { size: '300x250', zip: 'zips/728x90.zip' },
+    { size: '300x250', zip: '/zips/300x250.zip' }, { size: '300x250', zip: '//evil.example/zips/300x250.zip' },
+    { size: '300x250', zip: 'https://evil.example/zips/300x250.zip' }, { size: '300x250', zip: 'javascript:alert(1)' },
+    { size: '300x250', zip: 'zips/../300x250.zip' }, { size: '300x250', zip: '../zips/300x250.zip' }, { size: '300x250', zip: './zips/300x250.zip' },
+    { size: '300x250', zip: 'zips/300x250.zip?x=1' }, { size: '300x250', zip: 'zips/300x250.zip#x' }, { size: '300x250', zip: ' zips/300x250.zip' },
+    { size: '300x250', zip: 'zips\\300x250.zip' }, { size: '300x250', zip: 'zips/300x250.ZIP' }, { size: '300x250', zip: 'zips/300x250%2ezip' },
+    { size: '300x250', zip: 'zips/300x250' }, { size: '300x250', zip: 'zips/300x250.zip/' }, { size: '300x250', zip: '' },
+  ];
+  for (const entry of bad) {
+    assert.equal(Demo.zipHref(entry), '', String(JSON.stringify(entry)));
+  }
+});
+
+test('Demo.sizeInfo: href is the checked zip link of each entry; the dev manifest and bad zips give none, the weight stays', () => {
+  const { Demo } = load();
+  assert.deepEqual(plain(Demo.sizeInfo(manifestOf(BUILT_ENTRIES)).map((i) => i.href)), ['zips/300x250.zip', 'zips/300x600.zip', 'zips/728x90.zip']);
+  assert.deepEqual(plain(Demo.sizeInfo(manifestOf(SIZES)).map((i) => i.href)), ['', '', '']);
+  const info = plain(Demo.sizeInfo({ sizes: [{ size: '300x250', bytes: 18927, zip: 'https://evil.example/x.zip' }, { size: '728x90', zip: 'zips/728x90.zip' }] }));
+  assert.deepEqual(info, [
+    { size: '300x250', bytes: 18927, label: '19.0 KB', href: '' },
+    { size: '728x90', bytes: null, label: '', href: 'zips/728x90.zip' },
+  ]);
+});
+
+test('demo/index.html: a hidden Download group after the Size group and before Replay, filled by the script', () => {
+  const html = read(HTML_FILE);
+  const controls = /<section id="demo-controls"[^>]*>([\s\S]*?)<\/section>/.exec(html)[1];
+  assert.match(controls, /<div id="downloads" class="switch downloads" role="group" aria-labelledby="downloads-label" hidden>\s*<span id="downloads-label" class="switch-label">Download<\/span>\s*<div id="download-links" class="switch-buttons download-links"><\/div>\s*<\/div>/);
+  assert.ok(controls.indexOf('id="size-switch"') < controls.indexOf('id="downloads"'));
+  assert.ok(controls.indexOf('id="downloads"') < controls.indexOf('id="replay-button"'));
+  assert.equal((controls.match(/<fieldset\b/g) || []).length, 4, 'links are not form controls: no fifth fieldset');
+  assert.doesNotMatch(html, /<a\b/, 'the links come from the manifest');
+  assert.doesNotMatch(html, /\.zip\b/);
+});
+
+test('demo/demo.css: the download links have their own rules and a visible focus', () => {
+  const css = read(STYLE_FILE);
+  assert.match(css, /\.download-link\s*\{/);
+  assert.match(css, /\.download-link:focus-visible/);
+  assert.match(css, /\.switch-label\s*\{/);
+});
+
+test('Demo.createDownloads: one relative download link per size with a zip, the size and weight in its name', () => {
+  const { Demo } = load();
+  const page = fakePage('http://localhost:8790/some/base/');
+  const sizeInfo = Demo.sizeInfo(manifestOf(BUILT_ENTRIES));
+  assert.equal(Demo.createDownloads({ document: page.doc, sizeInfo }), 3);
+  assert.equal(page.doc.getElementById('downloads').hidden, false);
+  const links = page.doc.getElementById('download-links').children;
+  assert.deepEqual(links.map((a) => a.tagName), ['A', 'A', 'A']);
+  for (const [i, entry] of BUILT_ENTRIES.entries()) {
+    const a = links[i];
+    assert.equal(a.getAttribute('class'), 'download-link');
+    assert.equal(a.getAttribute('href'), entry.zip);
+    assert.equal(new URL(a.getAttribute('href'), page.location.href).pathname, `/some/base/zips/${entry.size}.zip`, 'works from a sub-path');
+    assert.equal(a.getAttribute('download'), '', 'saves the file instead of opening it');
+    assert.equal(a.textContent, `${entry.size}.zip`);
+    assert.equal(a.getAttribute('aria-label'), `${entry.size}.zip, 19.0 KB zipped`);
+    assert.equal(a.hasAttribute('target'), false);
+  }
+});
+
+test('Demo.createDownloads: no zips (dev), odd input or unsafe links give no link and keep the group hidden', () => {
+  const { Demo } = load();
+  for (const sizeInfo of [undefined, null, 'x', {}, [], Demo.sizeInfo(manifestOf(SIZES)), [null, 1, { size: '300x250' }, { size: '300x250', href: 'https://evil.example/zips/300x250.zip' }, { size: '300x250', href: '../zips/300x250.zip' }, { size: '300x250', href: 'zips/728x90.zip' }, { size: 'big', href: 'zips/big.zip' }]]) {
+    const page = fakePage();
+    assert.equal(Demo.createDownloads({ document: page.doc, sizeInfo }), 0, String(JSON.stringify(sizeInfo)));
+    assert.equal(page.doc.getElementById('downloads').hidden, true);
+    assert.deepEqual(page.doc.getElementById('download-links').children, []);
+  }
+  const page = fakePage();
+  const mixed = [{ size: '300x250', href: 'zips/300x250.zip', label: '' }, { size: '300x250', href: 'zips/300x250.zip', label: '1.0 KB' }, { size: '728x90', href: 'javascript:alert(1)' }];
+  assert.equal(Demo.createDownloads({ document: page.doc, sizeInfo: mixed }), 1, 'one link per size, the unsafe one dropped');
+  const a = page.doc.getElementById('download-links').children[0];
+  assert.equal(a.getAttribute('href'), 'zips/300x250.zip');
+  assert.equal(a.hasAttribute('aria-label'), false, 'with no weight the link text is its name');
+});
+
+test('Demo.createDownloads: a page without #downloads or #download-links throws a TypeError naming it', () => {
+  const { Demo } = load();
+  for (const id of ['downloads', 'download-links']) {
+    const page = fakePage();
+    const el = page.doc.getElementById(id);
+    el.parentNode.removeChild(el);
+    assert.throws(() => Demo.createDownloads({ document: page.doc, sizeInfo: [] }), (err) => err.name === 'TypeError' && err.message.includes(id), id);
+  }
+});
+
+test('Demo.createDownloads reads only its env, never the page globals', () => {
+  const context = loadTrappedWithHistory();
+  const page = fakePage();
+  assert.equal(context.Demo.createDownloads({ document: page.doc, sizeInfo: context.Demo.sizeInfo(manifestOf(BUILT_ENTRIES)) }), 3);
+});
+
+test('Demo.start: the build manifest gives a download link per size; the dev manifest and a missing one give none', () => {
+  const { manifestSource } = require(path.join(ROOT, 'build', 'build.js'));
+  const built = startPage(manifestSource(BUILT_ENTRIES));
+  assert.deepEqual(built.doc.getElementById('download-links').children.map((a) => a.getAttribute('href')), BUILT_ENTRIES.map((e) => e.zip));
+  assert.equal(built.doc.getElementById('downloads').hidden, false);
+  for (const text of [manifestSource(SIZES), null]) {
+    const page = startPage(text);
+    assert.deepEqual(page.doc.getElementById('download-links').children, []);
+    assert.equal(page.doc.getElementById('downloads').hidden, true);
+  }
+  assert.deepEqual(Object.keys(built.context).sort(), ['Demo', 'DemoManifest', 'clearTimeout', 'document', 'history', 'location', 'setTimeout'], 'no new globals');
+});
+
+test('real build: every download link on the page points at the built zip of its size', () => {
+  const os = require('node:os');
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dco-demo-links-'));
+  try {
+    require(path.join(ROOT, 'build', 'build.js')).build({ root: ROOT, outDir });
+    const page = startPage(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8'));
+    const links = page.doc.getElementById('download-links').children;
+    assert.equal(links.length, SIZES.length);
+    for (const a of links) {
+      const file = path.join(outDir, ...a.getAttribute('href').split('/'));
+      assert.ok(fs.statSync(file).isFile(), a.getAttribute('href'));
+      assert.equal(a.textContent, path.basename(file));
+    }
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});

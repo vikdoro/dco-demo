@@ -29,8 +29,13 @@
         <legend>Size</legend>
         <div id="size-switch" class="switch-buttons"></div>
       </fieldset>
+      <div id="downloads" class="switch downloads" role="group" aria-labelledby="downloads-label" hidden>
+        <span id="downloads-label" class="switch-label">Download</span>
+        <div id="download-links" class="switch-buttons download-links"></div>
+      </div>
       <button type="button" id="replay-button" class="replay-button">Replay</button>
       <p id="demo-status" class="status" role="status" aria-live="polite"></p>
+      <p id="size-note" class="size-note" hidden>Weights are zipped sizes, without the libraries Google hosts.</p>
     </section>
     <section class="stage" aria-label="Banner preview">
       <iframe id="banner-frame" class="banner-frame" title="Vela Air banner preview" src="300x250/?row=en" width="300" height="250"></iframe>
