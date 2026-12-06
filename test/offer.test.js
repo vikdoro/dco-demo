@@ -132,12 +132,13 @@ test('the EN feed row maps to the expected offer', () => {
     imageUrl: row.Destination_Image.Url,
     backgroundColor: row.Background_Color,
     exitUrl: row.Exit_URL.Url,
+    badge: 'Last seats',
   });
   assert.equal(offer.originCity, 'London');
   assert.equal(offer.destinationCity, 'Rome');
   assert.equal(offer.imageUrl, 'images/rome.svg');
   assert.equal(offer.exitUrl, 'https://www.example.com/vela-air/offers/london-rome');
-  assert.equal('badge' in offer, false, 'empty Badge leaves no badge key');
+  assert.equal(row.Badge, 'Last seats', 'the EN row carries the badge (milestone 2, feature 1)');
   assert.equal('_id' in offer, false, '_id is dropped');
 });
 

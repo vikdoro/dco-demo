@@ -61,11 +61,11 @@ function resolveLocal(ref) {
   return null;
 }
 
-function feedRow() {
+function feedRows() {
   const context = vm.createContext({ Enabler: { setDevDynamicContent() {} } });
   const file = path.join(SHARED, 'feed.js');
   vm.runInContext(read(file), context, { filename: file });
-  return context.devDynamicContent.Vela_Air_Offers[0];
+  return context.devDynamicContent.Vela_Air_Offers;
 }
 
 test('index.html is an HTML5 document with a utf-8 charset', () => {
@@ -159,20 +159,21 @@ test('bound elements are empty in the markup', () => {
 
 test('nothing the feed provides is hard-coded in the markup', () => {
   const html = read(INDEX_FILE).toLowerCase();
-  const row = feedRow();
-  const values = [
-    row.Origin_City,
-    row.Destination_City,
-    row.Headline,
-    row.Price_Text,
-    row.Travel_Period,
-    row.CTA,
-    row.Background_Color,
-    row.Destination_Image.Url,
-    row.Exit_URL.Url,
-    '£',
-    'rome',
-  ];
+  const values = ['£', '€', 'Ft-tól', 'rome', 'barcelona', 'lisbon', 'lisszabon'];
+  for (const row of feedRows()) {
+    values.push(
+      row.Origin_City,
+      row.Destination_City,
+      row.Headline,
+      row.Price_Text,
+      row.Travel_Period,
+      row.CTA,
+      row.Background_Color,
+      row.Destination_Image.Url,
+      row.Exit_URL.Url,
+    );
+    if (row.Badge !== '') values.push(row.Badge);
+  }
   for (const value of values) {
     assert.ok(!html.includes(value.toLowerCase()), `index.html does not contain "${value}"`);
   }

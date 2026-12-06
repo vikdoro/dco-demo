@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f6fa8"/>
+      <stop offset="0.4" stop-color="#7fc4d8"/>
+      <stop offset="0.72" stop-color="#ffe3a8"/>
+      <stop offset="1" stop-color="#ffc27a"/>
+    </linearGradient>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d9a06a"/>
+      <stop offset="1" stop-color="#6b3a3a"/>
+    </linearGradient>
+    <linearGradient id="stone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0c27a"/>
+      <stop offset="1" stop-color="#b86f48"/>
+    </linearGradient>
+    <path id="leaf" d="M0 0C12-22 40-26 62-14C40-16 18-10 0 0Z"/>
+    <g id="spire">
+      <path d="M-18 0L-10-130L0-185L10-130L18 0Z" fill="url(#stone)"/>
+      <path d="M0 0H18L10-130L0-185Z" fill="#7a3a3e" opacity="0.18"/>
+      <g fill="#f8dca6">
+        <rect x="-16.400" y="-42" width="32.800" height="4"/>
+        <rect x="-14.500" y="-80" width="29" height="4"/>
+        <rect x="-12.200" y="-118" width="24.400" height="4"/>
+      </g>
+      <g fill="#5a2e3e">
+        <rect x="-2.500" y="-26" width="5" height="14"/>
+        <rect x="-2.500" y="-66" width="5" height="16"/>
+        <rect x="-2" y="-106" width="4" height="14"/>
+      </g>
+      <circle cy="-190" r="5" fill="#e8553f"/>
+      <circle cy="-190" r="2" fill="#ffd98f"/>
+    </g>
+    <g id="palm">
+      <path d="M-4 0C-8-50-2-100 6-135L11-133C4-100 1-50 4 0Z" fill="#6b4a3a"/>
+      <g transform="translate(8 -135)" fill="#2f6b4a">
+        <use href="#leaf" transform="rotate(-20)"/>
+        <use href="#leaf" transform="rotate(18)"/>
+        <use href="#leaf" transform="rotate(55)"/>
+        <use href="#leaf" transform="scale(-1 1) rotate(-20)"/>
+        <use href="#leaf" transform="scale(-1 1) rotate(18)"/>
+        <use href="#leaf" transform="scale(-1 1) rotate(55)"/>
+      </g>
+    </g>
+  </defs>
+
+  <rect width="600" height="600" fill="url(#sky)"/>
+
+  <circle cx="478" cy="248" r="46" fill="#fff4cf" opacity="0.95"/>
+  <circle cx="478" cy="248" r="78" fill="#fff4cf" opacity="0.25"/>
+
+  <g fill="#ffffff" opacity="0.8">
+    <path d="M60 120h90a22 22 0 0 0-30-14a28 28 0 0 0-52 4a14 14 0 0 0-8 10Z"/>
+    <path d="M400 80h110a20 20 0 0 0-26-12a26 26 0 0 0-48 4a12 12 0 0 0-36 8Z"/>
+    <path d="M250 160h70a16 16 0 0 0-22-10a20 20 0 0 0-38 4a10 10 0 0 0-10 6Z"/>
+  </g>
+
+  <path d="M0 400C60 380 120 372 190 388C260 368 340 372 410 386C480 370 550 378 600 392V430H0Z" fill="#7f9fc0"/>
+  <path d="M0 412C90 398 190 406 300 410C400 400 500 404 600 412V440H0Z" fill="#c78a60"/>
+
+  <rect y="400" width="600" height="200" fill="url(#ground)"/>
+  <path d="M0 520C150 497 450 497 600 520V600H0Z" fill="#8a4e44" opacity="0.7"/>
+
+  <use href="#palm" transform="translate(72 432)"/>
+  <use href="#palm" transform="translate(528 432) scale(-1 1)"/>
+
+  <use href="#spire" transform="translate(157 400) scale(0.740 0.660)"/>
+  <use href="#spire" transform="translate(443 400) scale(0.740 0.660)"/>
+  <use href="#spire" transform="translate(200 400) scale(0.820 0.800)"/>
+  <use href="#spire" transform="translate(400 400) scale(0.820 0.800)"/>
+  <use href="#spire" transform="translate(248 400) scale(0.900)"/>
+  <use href="#spire" transform="translate(352 400) scale(0.900)"/>
+  <use href="#spire" transform="translate(300 400)"/>
+
+  <g>
+    <path d="M140 400V356H178L192 344H408L422 356H460V400Z" fill="url(#stone)"/>
+    <rect x="136" y="352" width="328" height="6" fill="#f8dca6"/>
+    <g fill="#5a2e3e">
+      <path d="M280 400V374Q280 358 300 340Q320 358 320 374V400Z"/>
+      <path d="M226 400V382Q226 370 240 360Q254 370 254 382V400Z"/>
+      <path d="M346 400V382Q346 370 360 360Q374 370 374 382V400Z"/>
+      <rect x="166" y="372" width="8" height="28"/>
+      <rect x="426" y="372" width="8" height="28"/>
+      <rect x="290" y="318" width="20" height="4"/>
+    </g>
+    <rect x="130" y="398" width="340" height="8" fill="#6d3a3a"/>
+  </g>
+
+  <g fill="#2c3a4e" opacity="0.7">
+    <path d="M110 170q8-9 16 0q8-9 16 0q-8-3-16 3q-8-6-16 0Z"/>
+    <path d="M330 120q6-7 12 0q6-7 12 0q-6-2-12 2q-6-4-12 0Z"/>
+  </g>
+</svg>
