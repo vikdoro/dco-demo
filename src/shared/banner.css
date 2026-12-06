@@ -79,12 +79,19 @@ body {
 .price {
   color: #fff;
   font-weight: 700;
-  line-height: 1;
+  line-height: 1.15;
+  white-space: nowrap;
 }
 
 .period {
   color: rgba(255, 255, 255, 0.85);
-  line-height: 1;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* A fitted box clips only what fitting reported (Banner.fitProblems). */
+.banner [data-fit-max] {
+  overflow: hidden;
 }
 
 .cta {

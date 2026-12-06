@@ -17,7 +17,7 @@ const ENABLER_URL = 'https://s0.2mdn.net/ads/studio/Enabler.js';
 const GSAP_URL = 'https://s0.2mdn.net/ads/studio/cached_libs/gsap_3.14.2_min.js';
 const EXTERNAL = [ENABLER_URL, GSAP_URL];
 
-const SCRIPTS = [ENABLER_URL, GSAP_URL, 'row.js', 'feed.js', 'offer.js', 'validate.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
+const SCRIPTS = [ENABLER_URL, GSAP_URL, 'row.js', 'feed.js', 'offer.js', 'validate.js', 'startup.js', 'bind.js', 'fit.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
 const STYLESHEETS = ['banner.css', 'size.css'];
 const OFFER_KEYS = [
   'originCity',
@@ -316,4 +316,94 @@ test('size.css places the badge absolutely in the scene\'s bottom-right corner, 
   assert.equal(decl('font-size'), '10px');
   assert.equal(decl('line-height'), '12px');
   assert.equal(decl('max-width'), '140px');
+});
+
+// --- text fitting (feature 5) ---
+
+const FITTED = [
+  { cls: 'headline', key: 'headline', min: '12', max: '16' },
+  { cls: 'price', key: 'priceText', min: '16', max: '22' },
+  { cls: 'period', key: 'travelPeriod', min: '9', max: '11' },
+];
+
+// The declarations of the first rule whose selector is exactly `selector`, as a name -> value map.
+function ruleDecls(css, selector) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const m = bare.match(new RegExp('(?:^|})\\s*' + escaped + '\\s*\\{([^}]*)\\}'));
+  if (!m) return null;
+  const decls = {};
+  for (const part of m[1].replace(/\/\*[\s\S]*?\*\//g, '').split(';')) {
+    const i = part.indexOf(':');
+    if (i > 0) decls[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+  }
+  return decls;
+}
+
+test('headline, price and period (and only they) declare their fit limits as data attributes', () => {
+  const html = read(INDEX_FILE);
+  const fitted = tags(html).filter((t) => 'data-fit-max' in t.attrs || 'data-fit-min' in t.attrs || 'data-fit-step' in t.attrs);
+  assert.deepEqual(fitted.map((t) => t.attrs['data-text']).sort(), FITTED.map((f) => f.key).sort());
+  for (const f of FITTED) {
+    const t = fitted.find((x) => x.attrs['data-text'] === f.key);
+    assert.match(t.attrs.class || '', new RegExp('(^|\\s)' + f.cls + '(\\s|$)'), `${f.key} on .${f.cls}`);
+    assert.equal(t.attrs['data-fit-min'], f.min, `${f.cls}: data-fit-min`);
+    assert.equal(t.attrs['data-fit-max'], f.max, `${f.cls}: data-fit-max`);
+    assert.ok(Number(f.min) > 0 && Number(f.min) < Number(f.max));
+    assert.equal('data-fit-step' in t.attrs, false, `${f.cls}: default step`);
+  }
+});
+
+test('each fitted element\'s data-fit-max equals its font-size in size.css (the no-JS look is the maximum)', () => {
+  const css = read(SIZE_CSS);
+  for (const f of FITTED) {
+    const decls = ruleDecls(css, '.' + f.cls);
+    assert.ok(decls, `size.css has a .${f.cls} rule`);
+    assert.equal(decls['font-size'], f.max + 'px', `.${f.cls} font-size`);
+  }
+});
+
+test('size.css: the headline is a fixed two-line box with no clamp', () => {
+  const decls = ruleDecls(read(SIZE_CSS), '.headline');
+  assert.equal(decls.position, 'absolute');
+  assert.equal(decls.top, '150px');
+  assert.equal(decls.left, '12px');
+  assert.equal(decls.right, '12px');
+  assert.equal(decls.height, '37px');
+  assert.equal(decls['max-height'], undefined, 'no max-height clamp');
+  assert.equal(decls.overflow, undefined, 'overflow comes from the shared [data-fit-max] rule');
+});
+
+test('size.css: the period is a full-width line under the headline, the price a box left of the CTA', () => {
+  const css = read(SIZE_CSS);
+  const period = ruleDecls(css, '.period');
+  assert.equal(period.position, 'absolute');
+  assert.equal(period.top, '191px');
+  assert.equal(period.left, '12px');
+  assert.equal(period.right, '12px');
+  assert.equal(period.bottom, undefined);
+  const price = ruleDecls(css, '.price');
+  assert.equal(price.position, 'absolute');
+  assert.equal(price.left, '12px');
+  assert.equal(price.right, '132px', 'reserves the widest CTA (112 px) + 12 margin + 8 gap');
+  assert.equal(price.bottom, '12px');
+  assert.equal(price.top, undefined);
+});
+
+test('banner.css: fitted boxes clip only what fitting reports; price and period stay on one line', () => {
+  const css = read(SHARED_CSS);
+  assert.match(css, /\.banner\s+\[data-fit-max\]\s*\{[^}]*overflow\s*:\s*hidden/, '.banner [data-fit-max] { overflow: hidden }');
+  const price = ruleDecls(css, '.price');
+  const period = ruleDecls(css, '.period');
+  assert.equal(price['white-space'], 'nowrap');
+  assert.equal(period['white-space'], 'nowrap');
+  assert.equal(price['line-height'], '1.15', 'room for descenders');
+  assert.equal(period['line-height'], '1.2', 'room for descenders');
+});
+
+test('fit.js names no size and no banner element: limits and boxes come from the markup and CSS', () => {
+  const source = read(path.join(SHARED, 'fit.js')).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  assert.doesNotMatch(source, /\b(300|250|728|90|600)\b|300x250/, 'no size');
+  assert.doesNotMatch(source, /['"]\.?(headline|price|period|cta|route|badge)\b/, 'no element class');
+  assert.match(source, /\[data-fit-max\]/);
 });

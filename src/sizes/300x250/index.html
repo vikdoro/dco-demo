@@ -12,9 +12,9 @@
     <p class="route" data-requires="originCity destinationCity"><span data-text="originCity"></span> <span class="arrow" aria-hidden="true">→</span> <span data-text="destinationCity"></span></p>
     <span class="logo">Vela Air</span>
     <span class="badge" data-text="badge" data-optional hidden></span>
-    <h1 class="headline" data-text="headline"></h1>
-    <p class="price" data-text="priceText" data-optional></p>
-    <p class="period" data-text="travelPeriod" data-optional></p>
+    <h1 class="headline" data-text="headline" data-fit-min="12" data-fit-max="16"></h1>
+    <p class="price" data-text="priceText" data-optional data-fit-min="16" data-fit-max="22"></p>
+    <p class="period" data-text="travelPeriod" data-optional data-fit-min="9" data-fit-max="11"></p>
     <span class="cta" data-text="cta"></span>
   </div>
   <script src="https://s0.2mdn.net/ads/studio/Enabler.js"></script>
@@ -25,6 +25,7 @@
   <script src="validate.js"></script>
   <script src="startup.js"></script>
   <script src="bind.js"></script>
+  <script src="fit.js"></script>
   <script src="exit.js"></script>
   <script src="preload.js"></script>
   <script src="animate.js"></script>

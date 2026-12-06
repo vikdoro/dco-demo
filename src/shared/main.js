@@ -1,6 +1,8 @@
 // The banner's start code: once startup completes, read and validate the offer,
-// bind it, attach the exit and reveal once the image has loaded, failed or timed
-// out. Banner.offerProblems holds what the validator changed, for the demo page.
+// bind it, fit the text to its boxes, attach the exit and reveal once the image has
+// loaded, failed or timed out. Banner.offerProblems holds what the validator changed
+// and Banner.fitProblems the text that does not fit even at its smallest size, for
+// the demo page.
 var Banner = Banner || {};
 
 (function () {
@@ -14,6 +16,10 @@ var Banner = Banner || {};
       console.warn('Vela Air banner: feed problems', result.problems);
     }
     Banner.bindOffer(root, offer);
+    Banner.fitProblems = Banner.fitAll(root);
+    if (Banner.fitProblems.length > 0 && typeof console !== 'undefined' && console && typeof console.warn === 'function') {
+      console.warn('Vela Air banner: text does not fit', Banner.fitProblems);
+    }
     Banner.attachExit(root, offer.exitUrl);
     Banner.preloadImage(offer.imageUrl, Banner.IMAGE_TIMEOUT_MS, function (ok) {
       if (!ok) {

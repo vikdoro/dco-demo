@@ -41,22 +41,24 @@
   top: 150px;
   left: 12px;
   right: 12px;
-  max-height: 37px;
-  overflow: hidden;
+  height: 37px;
   font-size: 16px;
 }
 
+/* right: 132px = CTA right margin 12 + widest CTA in the feed 112 ("Jetzt buchen") + 8 gap. */
 .price {
   position: absolute;
   left: 12px;
-  bottom: 28px;
+  right: 132px;
+  bottom: 12px;
   font-size: 22px;
 }
 
 .period {
   position: absolute;
+  top: 191px;
   left: 12px;
-  bottom: 10px;
+  right: 12px;
   font-size: 11px;
 }
 

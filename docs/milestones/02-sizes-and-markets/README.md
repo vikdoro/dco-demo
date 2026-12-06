@@ -59,7 +59,7 @@ Done when:
 Depends on: 2.
 
 ## 5. Text fitting
-Status: todo
+Status: done
 
 A pure fitting function shrinks a text element's font size in steps, within a minimum and maximum, until the text fits its box; it replaces the 300x250 headline's two-line `overflow: hidden` clamp.
 

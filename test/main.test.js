@@ -10,7 +10,7 @@ const ROOT = path.join(__dirname, '..');
 const SHARED = path.join(ROOT, 'src', 'shared');
 const INDEX_FILE = path.join(ROOT, 'src', 'sizes', '300x250', 'index.html');
 const MAIN_FILE = path.join(SHARED, 'main.js');
-const SCRIPTS = ['row.js', 'feed.js', 'offer.js', 'validate.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
+const SCRIPTS = ['row.js', 'feed.js', 'offer.js', 'validate.js', 'startup.js', 'bind.js', 'fit.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
 const BROWSER_GLOBALS = ['window', 'location', 'document', 'studio', 'Enabler', 'Image', 'setTimeout', 'clearTimeout', 'gsap'];
 
 const EVENTS = {
@@ -74,6 +74,45 @@ function el(tag, attrs) {
       return arrayLike;
     },
   };
+  // Like a real CSSStyleDeclaration, style.fontSize is a string ('' until set). Each
+  // write is recorded with the element's text at that moment and whether #banner
+  // (node.owner) was already revealed.
+  let fontSize = '';
+  node.fontWrites = [];
+  Object.defineProperty(node.style, 'fontSize', {
+    enumerable: true,
+    get() {
+      return fontSize;
+    },
+    set(value) {
+      fontSize = String(value);
+      node.fontWrites.push({
+        value: fontSize,
+        text: node.textContent,
+        ready: node.owner ? node.owner.classes.includes('is-ready') : null,
+      });
+    },
+  });
+  // Layout in the browser's shape: integer box sizes, scroll sizes never smaller
+  // than the client size, and everything 0 while hidden (display: none). By default
+  // the text fits its box; a test replaces node.measure(sizePx) -> { w, h } to make
+  // it overflow.
+  node.box = { w: 200, h: 40 };
+  node.measure = () => ({ w: 100, h: 20 });
+  const shown = () => !node.hidden;
+  const currentSize = () => (fontSize === '' ? 16 : parseFloat(fontSize));
+  const layout = {
+    offsetWidth: () => (shown() ? node.box.w : 0),
+    offsetHeight: () => (shown() ? node.box.h : 0),
+    clientWidth: () => (shown() ? node.box.w : 0),
+    clientHeight: () => (shown() ? node.box.h : 0),
+    scrollWidth: () => (shown() ? Math.max(node.box.w, Math.ceil(node.measure(currentSize()).w)) : 0),
+    scrollHeight: () => (shown() ? Math.max(node.box.h, Math.ceil(node.measure(currentSize()).h)) : 0),
+  };
+  for (const [name, get] of Object.entries(layout)) Object.defineProperty(node, name, { get });
+  node.getBoundingClientRect = () => {
+    throw new Error('fitting must not use getBoundingClientRect (it includes transforms)');
+  };
   // Like the DOM: the hidden property reflects the boolean hidden attribute.
   Object.defineProperty(node, 'hidden', {
     get() {
@@ -132,6 +171,7 @@ function fakeDocumentFromIndex() {
   assert.ok(root, 'index.html has an element with id="banner"');
   root.children = bound;
   root.descendants = descendants;
+  for (const d of descendants) d.owner = root;
   const lookups = [];
   const document = {
     getElementById(id) {
@@ -275,6 +315,7 @@ function feedRow(search = '') {
 
 // Loads every shared banner script, in page order, into one context.
 // options.gsap: false leaves the gsap global undefined (GSAP failed to load).
+// options.console: a console stand-in (none by default, like an old browser without one).
 // options.search: the page's location.search ('' or '?'-prefixed, still encoded); window is the global.
 function loadBanner(initial, options = {}) {
   const dom = fakeDocumentFromIndex();
@@ -291,6 +332,7 @@ function loadBanner(initial, options = {}) {
   });
   context.window = context;
   if (options.gsap !== false) context.gsap = g.gsap;
+  if (options.console) context.console = options.console;
   const fake = fakeEnabler(context, initial);
   context.Enabler = fake.Enabler;
   for (const name of SCRIPTS) {
@@ -723,4 +765,100 @@ test('an undefined dynamicContent still binds, reveals and exits a default banne
   b.fire(EVENTS.PAGE_LOADED);
   assert.doesNotThrow(() => b.fire(EVENTS.VISIBLE));
   assertDefaultBanner(b, 'no dynamicContent');
+});
+
+// --- text fitting (feature 5) ---
+
+const FIT_MAX = { headline: '16px', priceText: '22px', travelPeriod: '11px' };
+
+function fakeConsole() {
+  const warnings = [];
+  return { warnings, console: { warn: (...args) => warnings.push(args), log() {}, error() {} } };
+}
+
+test('main.js fits the text between binding and the exit, through Banner.fitAll, into Banner.fitProblems', () => {
+  const source = fs.readFileSync(MAIN_FILE, 'utf8');
+  const bind = source.indexOf('Banner.bindOffer(');
+  const fit = source.indexOf('Banner.fitAll(root)');
+  const exit = source.indexOf('Banner.attachExit(');
+  assert.ok(bind >= 0 && fit >= 0 && exit >= 0, 'bindOffer, fitAll(root) and attachExit are called');
+  assert.ok(bind < fit && fit < exit, 'bindOffer, then fitAll, then attachExit');
+  assert.match(source, /Banner\.fitProblems\s*=\s*Banner\.fitAll\(root\)/);
+});
+
+test('EN, DE and HU: headline, price and period are fitted after binding and before the reveal', () => {
+  for (const search of ['', '?row=en', '?row=de', '?row=hu']) {
+    const b = loadBanner({}, { search });
+    startAll(b);
+    for (const [key, max] of Object.entries(FIT_MAX)) {
+      const e = b.byKey('data-text', key)[0];
+      assert.equal(e.style.fontSize, max, `${search}: ${key} at its maximum`);
+      assert.ok(e.fontWrites.length >= 1, `${search}: ${key} fitted`);
+      for (const w of e.fontWrites) {
+        assert.notEqual(w.text, '', `${search}: ${key} fitted after binding`);
+        assert.equal(w.ready, false, `${search}: ${key} fitted before is-ready`);
+      }
+    }
+    for (const e of b.root.descendants.filter((d) => !('data-fit-max' in d.attrs))) {
+      assert.deepEqual(e.fontWrites, [], `${search}: .${e.attrs.class} not fitted`);
+    }
+    assert.ok(Array.isArray(b.context.Banner.fitProblems));
+    assert.equal(b.context.Banner.fitProblems.length, 0, `${search}: nothing reported`);
+    fireImage(b, 'load');
+    assert.ok(b.root.classList.contains('is-ready'));
+  }
+});
+
+test('fitting does not wait for the image: done before the preload settles', () => {
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: true }, { search: '?row=de' });
+  assert.equal(b.byKey('data-text', 'headline')[0].style.fontSize, '16px');
+  assert.equal(b.root.classList.contains('is-ready'), false);
+  assert.equal(b.timelines.length, 0, 'fitted before the animation is built');
+});
+
+test('?row=broken: the hidden price is skipped, headline and period are fitted, nothing reported', () => {
+  const c = fakeConsole();
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: true }, { search: '?row=broken', console: c.console });
+  const price = b.byKey('data-text', 'priceText')[0];
+  assert.equal(price.hidden, true);
+  assert.deepEqual(price.fontWrites, [], 'the hidden price is never measured or sized');
+  assert.equal(b.byKey('data-text', 'headline')[0].style.fontSize, '16px');
+  assert.equal(b.byKey('data-text', 'travelPeriod')[0].style.fontSize, '11px');
+  assert.equal(b.context.Banner.fitProblems.length, 0);
+  assert.equal(c.warnings.filter((w) => /does not fit/.test(String(w[0]))).length, 0);
+});
+
+test('a headline that cannot fit is set to its minimum, reported and warned, and the banner still works', () => {
+  const c = fakeConsole();
+  const b = loadBanner({}, { console: c.console });
+  b.byKey('data-text', 'headline')[0].measure = (size) => ({ w: 100, h: size * 10 });
+  startAll(b);
+  assert.equal(b.byKey('data-text', 'headline')[0].style.fontSize, '12px');
+  const problems = JSON.parse(JSON.stringify(b.context.Banner.fitProblems));
+  assert.deepEqual(problems, [{ field: 'headline', reason: 'overflow', size: 12 }]);
+  const warns = c.warnings.filter((w) => w[0] === 'Vela Air banner: text does not fit');
+  assert.equal(warns.length, 1, 'one warning');
+  assert.equal(warns[0][1], b.context.Banner.fitProblems, 'with the problems array');
+  fireImage(b, 'load');
+  assert.ok(b.root.classList.contains('is-ready'), 'still revealed');
+  assert.equal(b.timelines.length, 1, 'still animates');
+  b.root.dispatch('click');
+  assert.equal(b.exits.length, 1, 'still exits');
+});
+
+test('overflowing text with no console still reveals without throwing', () => {
+  const b = loadBanner();
+  b.byKey('data-text', 'travelPeriod')[0].measure = (size) => ({ w: size * 100, h: 10 });
+  assert.doesNotThrow(() => startAll(b));
+  assert.equal(b.context.Banner.fitProblems.length, 1);
+  fireImage(b, 'load');
+  assert.ok(b.root.classList.contains('is-ready'));
+});
+
+test('clean rows give no fitting warning', () => {
+  for (const search of ['', '?row=de', '?row=hu']) {
+    const c = fakeConsole();
+    loadBanner({ initialized: true, pageLoaded: true, visible: true }, { search, console: c.console });
+    assert.deepEqual(c.warnings, [], `${search}: no warnings at all`);
+  }
 });
