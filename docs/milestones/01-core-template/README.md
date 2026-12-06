@@ -50,7 +50,7 @@ Done when:
 Depends on: 2, 3.
 
 ## 5. Minimal build
-Status: todo
+Status: done
 
 A Node build script that writes a self-contained `dist/300x250/` folder from the shared files and the size's own files.
 
