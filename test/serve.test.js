@@ -195,3 +195,85 @@ test('server: HEAD has headers and no body; other methods get 405', async () => 
     }
   });
 });
+
+// Times one request in ms.
+async function timed(port, method, rawPath) {
+  const start = process.hrtime.bigint();
+  const res = await request(port, method, rawPath);
+  return { res, ms: Number(process.hrtime.bigint() - start) / 1e6 };
+}
+
+async function withDelayServer(root, imageDelayMs, fn) {
+  const server = load().createServer({ root, imageDelayMs });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    return await fn(server.address().port);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test('createServer: imageDelayMs must be a whole number of ms if given', () => {
+  const root = fixtureRoot();
+  for (const bad of [-1, 1.5, NaN, Infinity, '300', null, {}]) {
+    assert.throws(
+      () => load().createServer({ root, imageDelayMs: bad }),
+      (err) => err instanceof TypeError && /imageDelayMs/.test(err.message),
+      `imageDelayMs ${String(bad)} is rejected`,
+    );
+  }
+  for (const ok of [undefined, 0, 300]) {
+    const server = load().createServer({ root, imageDelayMs: ok });
+    assert.equal(typeof server.listen, 'function');
+  }
+});
+
+test('server: images are not delayed by default', async () => {
+  const root = fixtureRoot();
+  await withServer(root, async (port) => {
+    const { res, ms } = await timed(port, 'GET', '/a/images/scene.svg');
+    assert.equal(res.status, 200);
+    assert.ok(ms < 150, `took ${ms} ms`);
+  });
+});
+
+test('server: imageDelayMs delays successful image responses only, bytes unchanged', async () => {
+  const root = fixtureRoot();
+  await withDelayServer(root, 300, async (port) => {
+    const get = await timed(port, 'GET', '/a/images/scene.svg');
+    assert.equal(get.res.status, 200);
+    assert.match(get.res.headers['content-type'], /^image\/svg\+xml$/);
+    assert.equal(get.res.headers['cache-control'], 'no-store');
+    assert.equal(get.res.body.toString(), '<svg/>');
+    assert.ok(get.ms >= 280, `image GET took ${get.ms} ms`);
+
+    const head = await timed(port, 'HEAD', '/a/images/scene.svg');
+    assert.equal(head.res.status, 200);
+    assert.equal(head.res.body.length, 0);
+    assert.ok(head.ms >= 280, `image HEAD took ${head.ms} ms`);
+
+    for (const [url, status] of [
+      ['/a/', 200],
+      ['/a/feed.js', 200],
+      ['/a/size.css', 200],
+      ['/a/images/missing.svg', 404],
+      ['/a', 301],
+      ['/', 200],
+    ]) {
+      const { res, ms } = await timed(port, 'GET', url);
+      assert.equal(res.status, status, `${url} -> ${status}`);
+      assert.ok(ms < 150, `${url} took ${ms} ms`);
+    }
+  });
+});
+
+test('CLI: a bad IMAGE_DELAY_MS exits 1 with a message', () => {
+  const { spawnSync } = require('node:child_process');
+  const result = spawnSync(process.execPath, [SERVE_FILE], {
+    env: { ...process.env, IMAGE_DELAY_MS: 'abc', PORT: '0' },
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /IMAGE_DELAY_MS must be a whole number of milliseconds/);
+});

@@ -97,8 +97,14 @@ function listing(root) {
   return '<!DOCTYPE html><meta charset="utf-8"><title>Banner sizes</title><ul>' + items + '</ul>';
 }
 
+const DELAYED_TYPES = ['.svg', '.png', '.jpg', '.jpeg', '.gif'];
+
 function createServer(options) {
   const root = options.root;
+  const imageDelayMs = options.imageDelayMs === undefined ? 0 : options.imageDelayMs;
+  if (!Number.isInteger(imageDelayMs) || imageDelayMs < 0) {
+    throw new TypeError('createServer: imageDelayMs must be an integer of 0 or more');
+  }
   return http.createServer((req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       send(req, res, 405, { Allow: 'GET, HEAD', 'Content-Type': 'text/plain; charset=utf-8' }, 'Method Not Allowed');
@@ -135,8 +141,14 @@ function createServer(options) {
         send(req, res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Not Found');
         return;
       }
-      const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
-      send(req, res, 200, { 'Content-Type': type, 'Content-Length': body.length }, body);
+      const ext = path.extname(file).toLowerCase();
+      const type = TYPES[ext] || 'application/octet-stream';
+      const respond = () => send(req, res, 200, { 'Content-Type': type, 'Content-Length': body.length }, body);
+      if (imageDelayMs > 0 && DELAYED_TYPES.includes(ext)) {
+        setTimeout(respond, imageDelayMs);
+      } else {
+        respond();
+      }
     });
   });
 }
@@ -145,8 +157,17 @@ module.exports = { createServer, resolveFile };
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 8080;
-  const server = createServer({ root: path.join(__dirname, '..') });
+  const rawDelay = process.env.IMAGE_DELAY_MS;
+  const imageDelayMs = rawDelay === undefined || rawDelay === '' ? 0 : Number(rawDelay);
+  if (!Number.isInteger(imageDelayMs) || imageDelayMs < 0) {
+    console.error('IMAGE_DELAY_MS must be a whole number of milliseconds');
+    process.exit(1);
+  }
+  const server = createServer({ root: path.join(__dirname, '..'), imageDelayMs });
   server.listen(port, '127.0.0.1', () => {
     console.log('http://localhost:' + port + '/300x250/');
+    if (imageDelayMs > 0) {
+      console.log('delaying images by ' + imageDelayMs + ' ms');
+    }
   });
 }

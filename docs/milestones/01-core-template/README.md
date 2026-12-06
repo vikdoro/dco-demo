@@ -72,7 +72,7 @@ Done when:
 Depends on: 5.
 
 ## 7. Image preload with fallback
-Status: todo
+Status: done
 
 Loads the destination image before the banner is revealed, giving up after a timeout and switching to a fallback (the background colour alone) on error or timeout.
 

@@ -1,5 +1,5 @@
 // The banner's start code: once startup completes, bind the offer, attach the exit
-// and reveal.
+// and reveal once the image has loaded, failed or timed out.
 var Banner = Banner || {};
 
 (function () {
@@ -8,6 +8,11 @@ var Banner = Banner || {};
     var offer = Banner.readOffer(dynamicContent);
     Banner.bindOffer(root, offer);
     Banner.attachExit(root, offer.exitUrl);
-    root.classList.add('is-ready');
+    Banner.preloadImage(offer.imageUrl, Banner.IMAGE_TIMEOUT_MS, function (ok) {
+      if (!ok) {
+        root.classList.add('no-image');
+      }
+      root.classList.add('is-ready');
+    });
   });
 })();

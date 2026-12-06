@@ -10,7 +10,8 @@ const ROOT = path.join(__dirname, '..');
 const SHARED = path.join(ROOT, 'src', 'shared');
 const INDEX_FILE = path.join(ROOT, 'src', 'sizes', '300x250', 'index.html');
 const MAIN_FILE = path.join(SHARED, 'main.js');
-const SCRIPTS = ['feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'main.js'];
+const SCRIPTS = ['feed.js', 'offer.js', 'startup.js', 'bind.js', 'exit.js', 'preload.js', 'main.js'];
+const BROWSER_GLOBALS = ['document', 'studio', 'Enabler', 'Image', 'setTimeout', 'clearTimeout'];
 
 const EVENTS = {
   INIT: 'test:studio-init',
@@ -72,6 +73,10 @@ function el(tag, attrs) {
       node.log.push('classList.add:' + name);
       node.classAdds += 1;
       if (!node.classes.includes(name)) node.classes.push(name);
+    },
+    remove(name) {
+      node.log.push('classList.remove:' + name);
+      node.classes = node.classes.filter((c) => c !== name);
     },
     contains(name) {
       return node.classes.includes(name);
@@ -157,6 +162,55 @@ function fakeEnabler(context, initial = {}) {
   return { Enabler, fire, exits };
 }
 
+// A fake browser Image: onload/onerror are plain properties called with an
+// event-like argument and the image as `this`; `src` is set to start the request.
+function fakeImages() {
+  const instances = [];
+  function Image() {
+    this.onload = null;
+    this.onerror = null;
+    this.src = '';
+    instances.push(this);
+  }
+  Image.prototype.fire = function (type) {
+    const handler = type === 'load' ? this.onload : this.onerror;
+    if (typeof handler === 'function') handler.call(this, { type, target: this });
+  };
+  return { Image, instances };
+}
+
+// Fake timers shaped like the browser's: numeric ids, tick(ms) advances the clock.
+function fakeTimers() {
+  let now = 0;
+  let nextId = 1;
+  const pending = new Map();
+  const set = [];
+  function setTimeout(fn, ms) {
+    const id = nextId++;
+    set.push({ id, ms });
+    pending.set(id, { fn, at: now + (Number(ms) || 0) });
+    return id;
+  }
+  function clearTimeout(id) {
+    pending.delete(id);
+  }
+  function tick(ms) {
+    const end = now + ms;
+    for (;;) {
+      let next = null;
+      for (const [id, t] of pending) {
+        if (t.at <= end && (next === null || t.at < next[1].at)) next = [id, t];
+      }
+      if (next === null) break;
+      pending.delete(next[0]);
+      now = next[1].at;
+      next[1].fn();
+    }
+    now = end;
+  }
+  return { setTimeout, clearTimeout, tick, pending, set };
+}
+
 function feedRow() {
   const context = vm.createContext({ Enabler: { setDevDynamicContent() {} } });
   const file = path.join(SHARED, 'feed.js');
@@ -167,9 +221,14 @@ function feedRow() {
 // Loads every shared banner script, in page order, into one context.
 function loadBanner(initial) {
   const dom = fakeDocumentFromIndex();
+  const images = fakeImages();
+  const timers = fakeTimers();
   const context = vm.createContext({
     document: dom.document,
     studio: { events: { StudioEvent: { ...EVENTS } } },
+    Image: images.Image,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
   });
   const fake = fakeEnabler(context, initial);
   context.Enabler = fake.Enabler;
@@ -177,7 +236,19 @@ function loadBanner(initial) {
     const file = path.join(SHARED, name);
     vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
   }
-  return { ...dom, ...fake, context };
+  return { ...dom, ...fake, context, images: images.instances, timers };
+}
+
+// Fires an event on the single preload Image.
+function fireImage(b, type) {
+  assert.equal(b.images.length, 1, 'one preload Image');
+  b.images[0].fire(type);
+}
+
+function startAll(b) {
+  b.fire(EVENTS.INIT);
+  b.fire(EVENTS.PAGE_LOADED);
+  b.fire(EVENTS.VISIBLE);
 }
 
 function assertBoundEn(b) {
@@ -213,6 +284,13 @@ test('main.js is a classic script that leaves the lifecycle to startup.js', () =
   assert.match(source, /\bdynamicContent\b/);
 });
 
+test('main.js preloads through Banner.preloadImage with Banner.IMAGE_TIMEOUT_MS', () => {
+  const source = fs.readFileSync(MAIN_FILE, 'utf8');
+  assert.match(source, /Banner\.preloadImage\s*\(/);
+  assert.match(source, /Banner\.IMAGE_TIMEOUT_MS/);
+  assert.doesNotMatch(source, /new\s+Image\b|\bsetTimeout\b|\bPromise\b/, 'preload details stay in preload.js');
+});
+
 test('nothing is touched or revealed before Enabler is ready', () => {
   const b = loadBanner();
   assert.deepEqual(b.lookups, [], 'document not touched at load');
@@ -226,21 +304,26 @@ test('nothing is touched or revealed before Enabler is ready', () => {
   assert.equal(b.root.classList.contains('is-ready'), false);
 });
 
-test('after init, page load and visible, the EN row is bound and the banner revealed', () => {
+test('after init, page load and visible, the EN row is bound and the banner revealed once the image loads', () => {
   const b = loadBanner();
   b.fire(EVENTS.INIT);
   b.fire(EVENTS.PAGE_LOADED);
   b.fire(EVENTS.VISIBLE);
   assertBoundEn(b);
+  assert.equal(b.root.classList.contains('is-ready'), false, 'waiting for the image');
+  fireImage(b, 'load');
   assert.equal(b.root.classList.contains('is-ready'), true);
+  assert.equal(b.root.classList.contains('no-image'), false);
   assert.equal(b.root.classAdds, 1, 'revealed once');
   b.fire(EVENTS.VISIBLE);
   assert.equal(b.root.classAdds, 1, 'a second VISIBLE does not re-run');
 });
 
-test('when everything is already ready, the banner is bound and revealed at load', () => {
+test('when everything is already ready, the banner is bound at load and revealed when the image loads', () => {
   const b = loadBanner({ initialized: true, pageLoaded: true, visible: true });
   assertBoundEn(b);
+  assert.equal(b.root.classList.contains('is-ready'), false);
+  fireImage(b, 'load');
   assert.equal(b.root.classList.contains('is-ready'), true);
 });
 
@@ -253,7 +336,7 @@ test('a banner that never becomes visible is never revealed', () => {
 test('loading all banner scripts adds only Banner and devDynamicContent as globals', () => {
   const b = loadBanner();
   const added = Object.keys(b.context)
-    .filter((k) => !['document', 'studio', 'Enabler'].includes(k))
+    .filter((k) => !BROWSER_GLOBALS.includes(k))
     .sort();
   assert.deepEqual(added, ['Banner', 'devDynamicContent']);
 });
@@ -278,5 +361,45 @@ test('once ready, a click on the banner calls exitOverride once with "Exit" and 
 
 test('the exit is attached before the banner is revealed', () => {
   const b = loadBanner({ initialized: true, pageLoaded: true, visible: true });
+  assert.deepEqual(b.root.log, ['addEventListener:click']);
+  fireImage(b, 'load');
   assert.deepEqual(b.root.log, ['addEventListener:click', 'classList.add:is-ready']);
+});
+
+test('no image is preloaded before Enabler is ready', () => {
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: false });
+  assert.equal(b.images.length, 0);
+  assert.equal(b.timers.set.length, 0);
+});
+
+test('once ready, the feed image is preloaded with a 3000 ms timeout and nothing is revealed yet', () => {
+  const b = loadBanner();
+  startAll(b);
+  assert.equal(b.images.length, 1, 'one preload Image');
+  assert.equal(b.images[0].src, feedRow().Destination_Image.Url);
+  assert.deepEqual(b.timers.set.map((t) => t.ms), [3000]);
+  b.timers.tick(2999);
+  assert.equal(b.root.classList.contains('is-ready'), false);
+  assert.equal(b.root.classList.contains('no-image'), false);
+});
+
+test('an image error reveals the fallback: no-image, then is-ready', () => {
+  const b = loadBanner();
+  startAll(b);
+  fireImage(b, 'error');
+  assert.deepEqual(b.root.log, ['addEventListener:click', 'classList.add:no-image', 'classList.add:is-ready']);
+  assertBoundEn(b);
+  b.timers.tick(10000);
+  assert.equal(b.root.classAdds, 2, 'nothing more after the timeout would have passed');
+});
+
+test('an image timeout reveals the fallback after 3000 ms; a late load changes nothing', () => {
+  const b = loadBanner();
+  startAll(b);
+  b.timers.tick(2999);
+  assert.deepEqual(b.root.log, ['addEventListener:click']);
+  b.timers.tick(1);
+  assert.deepEqual(b.root.log, ['addEventListener:click', 'classList.add:no-image', 'classList.add:is-ready']);
+  fireImage(b, 'load');
+  assert.deepEqual(b.root.log, ['addEventListener:click', 'classList.add:no-image', 'classList.add:is-ready']);
 });

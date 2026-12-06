@@ -28,6 +28,10 @@ body {
   object-fit: cover;
 }
 
+.banner.no-image .scene {
+  display: none;
+}
+
 .route,
 .headline,
 .price,
