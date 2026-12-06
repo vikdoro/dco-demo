@@ -24,9 +24,12 @@
 //                                       into #row-switch: a click flips state.broken. The Image group
 //                                       (#image-switch) gets one button per Demo.IMAGE_MODES entry.
 //   Demo.start()                        the only code that reads the page globals (document, history,
-//                                       location, DemoManifest, setTimeout, clearTimeout), at call time;
-//                                       creates the feed table, then the problem list, then the controller with
-//                                       onFrame: table.watch(frame) and problems.watch(frame, state)
+//                                       location, DemoManifest, setTimeout, clearTimeout, and, only when they are
+//                                       functions, getComputedStyle and addEventListener), at call time; creates
+//                                       the feed table, the problem list, the downloads and the fit, then the
+//                                       controller with onFrame: fit.apply(state.size), table.watch(frame) and
+//                                       problems.watch(frame, state); with addEventListener it re-fits on resize
+//                                       and orientationchange (no debounce)
 //   the last statement of this file calls Demo.start() when the page has #demo-controls and keeps the
 //   result in Demo.controller
 // The feed row table (feature 4), the row the banner shows laid out like the feed sheet:
@@ -66,6 +69,21 @@
 //                                       else '' (pure)
 //   Demo.createDownloads(env)           env = { document, sizeInfo }; one a.download-link per size with a checked
 //                                       href in #download-links, shows #downloads; returns the number of links
+// The phone layout (feature 9): the banner iframe keeps its true size inside #banner-fit, which demo.css
+// scales with a transform from the custom properties --banner-width, --banner-height and --banner-scale:
+//   Demo.MIN_SCALE                      0.25, the smallest scale; below it the stage scrolls sideways
+//   Demo.scaleFor(available, width)     the scale in [0.25, 1], a multiple of 0.001, floored so the scaled banner
+//                                       never overflows; 1 when it fits or when a number is unusable (pure)
+//   Demo.contentWidth(clientWidth, paddingLeft, paddingRight)
+//                                       the stage's content width from clientWidth and computed 'Npx' paddings,
+//                                       NaN for anything else (pure)
+//   Demo.createFit(env)                 env = { document, measure }; finds #banner-fit (TypeError naming it when
+//                                       missing) and returns { apply(size), refresh() }: apply remembers the size's
+//                                       dimensions, refresh measures the wrapper's parent with env.measure and
+//                                       writes the three properties; both return the scale, or null without a size
+//   Style writes: the one exception to "no style from JS" is wrapper.style.setProperty with the literal names
+//   '--banner-width', '--banner-height' and '--banner-scale', and only in createFit. Every real declaration
+//   stays in demo.css.
 var Demo = Demo || {};
 
 Demo.LOCATIONS = [ // viewer location -> ?row= key of the banner; order = button order
@@ -98,6 +116,8 @@ Demo.FEED_FIELDS = [ // plan order; kind 'url' = Studio's { Url } object
 ];
 Demo.FEED_POLL_MS = 250;
 Demo.FEED_TIMEOUT_MS = 15000;
+
+Demo.MIN_SCALE = 0.25; // the smallest banner scale; a narrower stage scrolls sideways instead
 
 Demo.BROKEN_LABEL = 'Broken row';
 Demo.PROBLEM_FIELDS = [ // offer key -> label; dropped = what the banner does when it leaves the value out
@@ -1041,6 +1061,69 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
     return linked.length;
   };
 
+  // The scale that fits a banner width into the available width, from MIN_SCALE to 1 in steps of 0.001.
+  // 1 unless both are numbers with available > 0 and a finite bannerWidth > 0, and 1 when it fits already.
+  // Floored, so scale * bannerWidth never exceeds available; multiplying first keeps the floor exact.
+  Demo.scaleFor = function (available, bannerWidth) {
+    if (typeof available !== 'number' || typeof bannerWidth !== 'number' || !(available > 0) || !(bannerWidth > 0) ||
+        !isFinite(bannerWidth) || available >= bannerWidth) {
+      return 1;
+    }
+    var scale = Math.floor(available * 1000 / bannerWidth) / 1000;
+    return scale < Demo.MIN_SCALE ? Demo.MIN_SCALE : scale;
+  };
+
+  // The content width of a box: clientWidth minus its computed left and right padding, which must look
+  // like getComputedStyle's '12px'. NaN for anything else; a negative result is returned as is.
+  Demo.contentWidth = function (clientWidth, paddingLeft, paddingRight) {
+    var px = /^\d+(\.\d+)?px$/;
+    if (typeof clientWidth !== 'number' || !isFinite(clientWidth) || typeof paddingLeft !== 'string' ||
+        typeof paddingRight !== 'string' || !px.test(paddingLeft) || !px.test(paddingRight)) {
+      return NaN;
+    }
+    return clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+  };
+
+  // The phone layout's fit. env = { document, measure }; measure(el) gives the content width of el in px.
+  // Throws a TypeError naming #banner-fit when it is missing. Returns { apply(size), refresh() }: apply
+  // remembers the dimensions of a valid size and then refreshes (an invalid size re-fits the last valid
+  // one); refresh measures the wrapper's parent (the stage), and writes --banner-width, --banner-height and
+  // --banner-scale on the wrapper. Both return the scale, or null while there is no valid size.
+  Demo.createFit = function (env) {
+    var wrapper = env.document.getElementById('banner-fit');
+    if (wrapper === null || wrapper === undefined) {
+      throw new TypeError('the demo page has no #banner-fit');
+    }
+    var dims = null;
+
+    function refresh() {
+      if (dims === null) {
+        return null;
+      }
+      var available;
+      try {
+        available = env.measure(wrapper.parentNode);
+      } catch (e) {
+        available = NaN;
+      }
+      var scale = Demo.scaleFor(available, dims.width);
+      wrapper.style.setProperty('--banner-width', String(dims.width));
+      wrapper.style.setProperty('--banner-height', String(dims.height));
+      wrapper.style.setProperty('--banner-scale', String(scale));
+      return scale;
+    }
+
+    function apply(size) {
+      var next = Demo.sizeDimensions(size);
+      if (next !== null) {
+        dims = next;
+      }
+      return refresh();
+    }
+
+    return { apply: apply, refresh: refresh };
+  };
+
   // Starts the page: the only code that reads the browser globals, at call time.
   Demo.start = function () {
     var manifest = typeof DemoManifest === 'undefined' ? undefined : DemoManifest;
@@ -1055,10 +1138,30 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
         clearFn(id);
       }
     };
+    var computedFn = typeof getComputedStyle === 'function' ? getComputedStyle : null;
+    var listenFn = typeof addEventListener === 'function' ? addEventListener : null;
     var info = Demo.sizeInfo(manifest);
     var table = Demo.createFeedTable(timerEnv);
     var problems = Demo.createProblemList(timerEnv);
     Demo.createDownloads({ document: document, sizeInfo: info });
+    var fit = Demo.createFit({
+      document: document,
+      measure: function (el) {
+        if (computedFn === null) {
+          return NaN;
+        }
+        var cs = computedFn(el);
+        return Demo.contentWidth(el.clientWidth, cs.paddingLeft, cs.paddingRight);
+      }
+    });
+    if (listenFn !== null) {
+      listenFn('resize', function () {
+        fit.refresh();
+      });
+      listenFn('orientationchange', function () {
+        fit.refresh();
+      });
+    }
     return Demo.createController({
       document: document,
       history: history,
@@ -1066,6 +1169,7 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
       sizes: Demo.sizeNames(manifest),
       sizeInfo: info,
       onFrame: function (frame, state) {
+        fit.apply(state.size);
         table.watch(frame);
         problems.watch(frame, state);
       }

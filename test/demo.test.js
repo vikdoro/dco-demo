@@ -551,6 +551,26 @@ class FakeText {
   }
 }
 
+// element.style, as a CSSStyleDeclaration: setProperty(name, value) with string values (feature 9
+// writes custom properties only). Every call is recorded in calls.
+class FakeStyle {
+  constructor() {
+    this.props = new Map();
+    this.calls = [];
+  }
+  setProperty(name, value) {
+    if (arguments.length < 2) {
+      throw new TypeError('setProperty: 2 arguments required');
+    }
+    this.calls.push([String(name), String(value)]);
+    this.props.set(String(name), String(value));
+  }
+  getPropertyValue(name) {
+    const value = this.props.get(String(name));
+    return value === undefined ? '' : value;
+  }
+}
+
 class FakeElement {
   constructor(doc, tagName) {
     this.nodeType = 1;
@@ -560,6 +580,8 @@ class FakeElement {
     this.childNodes = [];
     this.parentNode = null;
     this.listeners = [];
+    this.style = new FakeStyle();
+    this.clientWidth = 0; // a number, as in a browser (0 when the element is not rendered)
   }
   setAttribute(name, value) {
     this.attrs.set(String(name).toLowerCase(), String(value));
@@ -910,7 +932,8 @@ function assertFrame(page, url, width, height) {
   assert.equal(frame.getAttribute('height'), String(height));
   assert.equal(frame.getAttribute('class'), 'banner-frame');
   assert.equal(frame.getAttribute('title'), 'Vela Air banner preview');
-  assert.equal(frame.parentNode.getAttribute('class'), 'stage', 'still in the stage');
+  assert.equal(frame.parentNode.getAttribute('class'), 'banner-fit', 'still in the scaling wrapper (feature 9)');
+  assert.equal(frame.parentNode.parentNode.getAttribute('class'), 'stage', 'still in the stage');
   assert.equal(page.history.length, 1, 'no session history entry: Back leaves the page');
 }
 
@@ -3211,4 +3234,382 @@ test('real build: every download link on the page points at the built zip of its
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
+});
+
+// --- landing copy and responsive layout (milestone 3, feature 9) -----------------------------
+// Part 1, landing copy: the header's headline and one-line explanation.
+// Part 2, phone layout (the cut line's second item, after the download links): the banner keeps its
+// true size in its iframe inside #banner-fit, which is scaled with a CSS transform by the custom
+// properties --banner-width, --banner-height and --banner-scale. Demo.scaleFor(available, bannerWidth)
+// computes the scale (pure), Demo.contentWidth(clientWidth, paddingLeft, paddingRight) the stage's
+// content width, and Demo.createFit(env) writes the properties; Demo.start re-fits on every new
+// iframe and on resize. Fakes: clientWidth is a number, getComputedStyle gives '16px' strings,
+// style.setProperty(name, value) takes strings.
+
+// --- part 1: landing copy ---
+
+function headerOf(html) {
+  return /<header class="page-header">([\s\S]*?)<\/header>/.exec(html)[1];
+}
+
+function textOf(fragment) {
+  return fragment.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+}
+
+test('landing copy: the header has one h1 headline and one short paragraph, and nothing else', () => {
+  const header = headerOf(read(HTML_FILE));
+  assert.match(header, /^\s*<h1>[^<]+<\/h1>\s*<p>[^<]+<\/p>\s*$/, 'exactly an h1 then a p, plain text');
+  const h1 = textOf(/<h1>([^<]+)<\/h1>/.exec(header)[1]);
+  assert.ok(h1.length >= 10 && h1.length <= 60, `a short headline (${h1.length} characters)`);
+  assert.notEqual(h1, 'Vela Air dynamic banner', 'the headline says what the demo shows, not just its name');
+  assert.doesNotMatch(h1, /[—–!]/, 'no dashes or exclamation');
+});
+
+test('landing copy: the paragraph says what the demo is and that the location switch stands in for the ad server', () => {
+  const p = textOf(/<p>([^<]+)<\/p>/.exec(headerOf(read(HTML_FILE)))[1]);
+  assert.ok(p.length <= 240, `one or two short sentences (${p.length} characters)`);
+  assert.ok((p.match(/[.!?](\s|$)/g) || []).length <= 2, 'at most two sentences');
+  assert.match(p, /\bbanner\b/, 'what it is');
+  assert.match(p, /Google Studio/, 'built to Studio conventions');
+  assert.match(p, /feed row/, 'where the banner gets its content');
+  assert.match(p, /ad server/, 'who picks the row live');
+  assert.match(p, /viewer-location switch/, 'what stands in for that here');
+  assert.doesNotMatch(p, /[—–]/, 'no em or en dashes');
+  assert.doesNotMatch(p, /local mode|Enabler|tested/i, 'the local-mode disclaimer is milestone 4\'s README');
+});
+
+test('landing copy: one h1 on the page, h2 below it; the title and the feed note stay', () => {
+  const html = read(HTML_FILE);
+  assert.equal((html.match(/<h1\b/g) || []).length, 1, 'one h1');
+  assert.deepEqual([...html.matchAll(/<h([1-6])\b/g)].map((m) => m[1]), ['1', '2'], 'h1 in the header, then the problem list h2');
+  assert.match(html, /<title>Vela Air dynamic banner demo<\/title>/);
+  assert.match(html, /<p class="feed-note">[^<]*ad server[^<]*<\/p>/);
+});
+
+test('landing copy: the paragraph is body text, at least 16 px (1rem)', () => {
+  const css = read(STYLE_FILE);
+  const rule = /\.page-header p\s*\{([^}]*)\}/.exec(css);
+  assert.ok(rule, 'a .page-header p rule');
+  const size = /font-size:\s*([^;]+);/.exec(rule[1]);
+  assert.ok(size === null || /^(1rem|16px|1em|1\.\d+rem)$/.test(size[1].trim()), `font-size ${size && size[1]} is at least 16 px`);
+});
+
+// --- part 2: phone layout ---
+
+const STAGE_MARKUP = /<section class="stage" aria-label="Banner preview">\s*<div id="banner-fit" class="banner-fit">\s*<iframe\b[^>]*><\/iframe>\s*<\/div>\s*<\/section>/;
+
+function cssRule(css, selector) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`).exec(css);
+  return m ? m[1] : null;
+}
+
+function mediaBlock(css, query) {
+  const start = css.indexOf(`@media ${query} {`);
+  if (start === -1) {
+    return null;
+  }
+  let depth = 0;
+  for (let i = css.indexOf('{', start); i < css.length; i++) {
+    if (css[i] === '{') {
+      depth += 1;
+    } else if (css[i] === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return css.slice(start, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
+test('phone layout: the iframe sits, unchanged, in a #banner-fit wrapper that is the stage\'s only child', () => {
+  const html = read(HTML_FILE);
+  assert.match(html, STAGE_MARKUP);
+  assert.equal((html.match(/id="banner-fit"/g) || []).length, 1);
+  assert.doesNotMatch(html, /\sstyle\s*=/i, 'still no inline styles in the markup');
+});
+
+test('phone layout: demo.css scales the iframe from the three custom properties, and the wrapper takes the scaled size', () => {
+  const css = read(STYLE_FILE);
+  const fit = cssRule(css, '.banner-fit');
+  assert.ok(fit, 'a .banner-fit rule');
+  assert.match(fit, /flex:\s*none;/, 'never shrunk by the stage');
+  assert.match(fit, /margin:\s*0 auto;/, 'centred, and its left edge stays reachable when it overflows');
+  assert.match(fit, /width:\s*calc\(var\(--banner-width\) \* var\(--banner-scale\) \* 1px\);/);
+  assert.match(fit, /height:\s*calc\(var\(--banner-height\) \* var\(--banner-scale\) \* 1px\);/);
+  assert.match(fit, /overflow:\s*hidden;/);
+  const frame = cssRule(css, '.banner-frame');
+  assert.ok(frame, 'a .banner-frame rule');
+  assert.match(frame, /transform:\s*scale\(var\(--banner-scale, 1\)\);/);
+  assert.match(frame, /transform-origin:\s*0 0;/);
+  const stage = cssRule(css, '.stage');
+  assert.match(stage, /overflow-x:\s*auto;/, 'below the floor scale the stage scrolls, not the page');
+  assert.doesNotMatch(stage, /justify-content:\s*center/, 'centring is the wrapper\'s auto margin (safe when it overflows)');
+});
+
+test('phone layout: up to 600 px wide, taps are at least 44 px high and the stage gutter is narrower', () => {
+  const css = read(STYLE_FILE);
+  const block = mediaBlock(css, '(max-width: 600px)');
+  assert.ok(block, 'one @media (max-width: 600px) block');
+  const taps = /\.switch-button,\s*\.replay-button,\s*\.download-link\s*\{([^}]*)\}/.exec(block);
+  assert.ok(taps, 'one rule for the buttons and the download links');
+  assert.match(taps[1], /min-height:\s*44px;/);
+  assert.match(block, /\.stage\s*\{[^}]*padding:\s*24px 8px;/);
+});
+
+test('phone layout: the feed table caption stays in view while the table scrolls sideways', () => {
+  const rule = cssRule(read(STYLE_FILE), '.feed-table caption');
+  assert.ok(rule);
+  assert.match(rule, /position:\s*sticky;/);
+  assert.match(rule, /left:\s*0;/);
+  assert.match(rule, /width:\s*fit-content;/, 'narrower than the table, so it can stick');
+  assert.doesNotMatch(rule, /display:/, 'stays a real table caption (the table keeps its accessible name)');
+});
+
+test('Demo.MIN_SCALE is 0.25', () => {
+  assert.equal(load().Demo.MIN_SCALE, 0.25);
+});
+
+test('Demo.scaleFor: 1 when the banner fits, else available / width floored to 3 decimals (measured values)', () => {
+  const { Demo } = load();
+  assert.equal(Demo.scaleFor(926, 728), 1, '1280 px: the 728x90 at full size');
+  assert.equal(Demo.scaleFor(728, 728), 1, 'exactly fits');
+  assert.equal(Demo.scaleFor(325, 300), 1, '375 px: the 300x250 at full size');
+  assert.equal(Demo.scaleFor(702, 728), 0.964, '768 px');
+  assert.equal(Demo.scaleFor(364, 728), 0.5, '414 px');
+  assert.equal(Demo.scaleFor(325, 728), 0.446, '375 px');
+  assert.equal(Demo.scaleFor(270, 728), 0.37, '320 px');
+  assert.equal(Demo.scaleFor(270, 300), 0.9, '320 px: the 300x250 scales too');
+  assert.equal(Demo.scaleFor(290, 1000), 0.29, 'no float error in the floor');
+  assert.equal(Demo.scaleFor(324.7, 728), 0.446, 'fractional widths');
+});
+
+test('Demo.scaleFor: never above 1 or below MIN_SCALE, a multiple of 0.001, and the scaled banner never exceeds the space', () => {
+  const { Demo } = load();
+  for (const width of [160, 300, 728, 970]) {
+    for (let available = 1; available <= 1100; available++) {
+      const s = Demo.scaleFor(available, width);
+      assert.ok(s >= Demo.MIN_SCALE && s <= 1, `${available}/${width}: ${s}`);
+      assert.equal(Number(s.toFixed(3)), s, `${available}/${width}: ${s} has at most 3 decimals`);
+      if (available >= width) {
+        assert.equal(s, 1);
+      } else if (s > Demo.MIN_SCALE) {
+        assert.ok(s * width <= available + 1e-9, `${available}/${width}: ${s * width} fits`);
+        assert.ok(s > available / width - 0.001 - 1e-12, `${available}/${width}: ${s} is the floor, not lower`);
+      } else {
+        assert.ok(available / width < Demo.MIN_SCALE + 0.001, `${available}/${width}: the floor only when the space is that small`);
+      }
+    }
+  }
+  assert.equal(Demo.scaleFor(182, 728), 0.25);
+  assert.equal(Demo.scaleFor(100, 728), 0.25, 'below the floor: stays legible, the stage scrolls');
+  assert.equal(Demo.scaleFor(1, 728), 0.25);
+});
+
+test('Demo.scaleFor: anything but a positive available width and a positive finite banner width gives 1', () => {
+  const { Demo } = load();
+  for (const available of [NaN, 0, -0, -1, -Infinity, '300', null, undefined, {}, [300], true]) {
+    assert.equal(Demo.scaleFor(available, 728), 1, `available ${String(available)}`);
+  }
+  assert.equal(Demo.scaleFor(Infinity, 728), 1);
+  assert.equal(Demo.scaleFor(1e308, 728), 1);
+  for (const width of [0, -728, NaN, Infinity, -Infinity, '728', null, undefined, {}, [728]]) {
+    assert.equal(Demo.scaleFor(300, width), 1, `width ${String(width)}`);
+  }
+  assert.equal(Demo.scaleFor(300, 1e308), 0.25, 'a huge finite banner gets the floor');
+  assert.equal(Demo.scaleFor(), 1);
+});
+
+test('Demo.contentWidth: clientWidth minus the computed left and right padding', () => {
+  const { Demo } = load();
+  assert.equal(Demo.contentWidth(341, '8px', '8px'), 325);
+  assert.equal(Demo.contentWidth(734, '16px', '16px'), 702);
+  assert.equal(Demo.contentWidth(341, '7.5px', '0px'), 333.5);
+  assert.equal(Demo.contentWidth(0, '16px', '16px'), -32, 'not rendered: scaleFor reads it as unknown');
+  for (const args of [['341', '8px', '8px'], [NaN, '8px', '8px'], [Infinity, '8px', '8px'], [341, '', '8px'], [341, '8em', '8px'], [341, 8, '8px'], [341, '8px', undefined], [341, '-8px', '8px'], [341, 'px', '8px'], [undefined, undefined, undefined]]) {
+    assert.ok(Number.isNaN(Demo.contentWidth(...args)), JSON.stringify(args));
+  }
+});
+
+// The real page with a fit: measure(el) records the element and returns widths[0] (then the next).
+function startWithFit(search = '', options = {}) {
+  const context = options.trapped ? loadTrappedWithHistory() : load();
+  const Demo = context.Demo;
+  const page = fakePage(PAGE_URL + search);
+  const measured = [];
+  const env = {
+    document: page.doc,
+    measure: options.measure || function (el) {
+      measured.push(el);
+      return env.width;
+    },
+  };
+  env.width = 'width' in options ? options.width : 926;
+  const fit = Demo.createFit(env);
+  const controller = Demo.createController({
+    document: page.doc,
+    history: page.history,
+    location: page.location,
+    sizes: SIZES,
+    onFrame(frame, s) {
+      fit.apply(s.size);
+    },
+  });
+  const wrap = page.doc.getElementById('banner-fit');
+  return { Demo, fit, env, measured, controller, wrap, ...page };
+}
+
+function fitVars(wrap) {
+  return ['--banner-width', '--banner-height', '--banner-scale'].map((n) => wrap.style.getPropertyValue(n));
+}
+
+test('Demo.createFit: apply(size) writes width, height and scale on #banner-fit, measuring the stage', () => {
+  const page = startWithFit('?size=728x90', { width: 325 });
+  assert.deepEqual(fitVars(page.wrap), ['728', '90', '0.446']);
+  assert.deepEqual(page.wrap.style.calls, [['--banner-width', '728'], ['--banner-height', '90'], ['--banner-scale', '0.446']], 'three writes, in this order');
+  assert.equal(page.measured.length, 1);
+  assert.equal(page.measured[0].getAttribute('class'), 'stage', 'the wrapper\'s parent is measured');
+  assertFrame(page, '728x90/?row=en', 728, 90);
+  assert.equal(page.fit.apply('728x90'), 0.446, 'apply returns the scale');
+});
+
+test('Demo.createFit: the controller\'s new iframe for each switch is fitted; the iframe keeps its true size', () => {
+  const page = startWithFit('', { width: 325 });
+  assert.deepEqual(fitVars(page.wrap), ['300', '250', '1'], 'landing: the 300x250 fits at 375 px');
+  button(page, 'size-switch', '728x90').click();
+  assert.deepEqual(fitVars(page.wrap), ['728', '90', '0.446']);
+  assertFrame(page, '728x90/?row=en', 728, 90);
+  assert.equal(frameOf(page).style.calls.length, 0, 'nothing is written on the iframe');
+  button(page, 'location-switch', 'Berlin').click();
+  assert.deepEqual(fitVars(page.wrap), ['728', '90', '0.446']);
+  assert.equal(page.doc.getElementById('banner-fit'), page.wrap, 'the wrapper is kept; only the iframe is replaced');
+  button(page, 'size-switch', '300x600').click();
+  assert.deepEqual(fitVars(page.wrap), ['300', '600', '1']);
+});
+
+test('Demo.createFit: refresh() re-measures for the last size; before any apply it does nothing', () => {
+  const page = startWithFit('?size=728x90', { width: 926 });
+  assert.deepEqual(fitVars(page.wrap), ['728', '90', '1']);
+  page.env.width = 270;
+  assert.equal(page.fit.refresh(), 0.37);
+  assert.deepEqual(fitVars(page.wrap), ['728', '90', '0.37']);
+  const { Demo } = load();
+  const bare = fakePage();
+  let calls = 0;
+  const fit = Demo.createFit({ document: bare.doc, measure() { calls += 1; return 300; } });
+  assert.equal(fit.refresh(), null);
+  assert.equal(calls, 0, 'not measured');
+  assert.deepEqual(bare.doc.getElementById('banner-fit').style.calls, []);
+});
+
+test('Demo.createFit: an invalid size keeps the last one; with none there is nothing to fit', () => {
+  const page = startWithFit('?size=728x90', { width: 364 });
+  for (const bad of ['x', '728X90', '0x90', null, undefined, 728, {}]) {
+    assert.equal(page.fit.apply(bad), 0.5, String(bad));
+    assert.deepEqual(fitVars(page.wrap), ['728', '90', '0.5']);
+  }
+  const { Demo } = load();
+  const bare = fakePage();
+  const fit = Demo.createFit({ document: bare.doc, measure() { return 300; } });
+  assert.equal(fit.apply('nope'), null);
+  assert.deepEqual(bare.doc.getElementById('banner-fit').style.calls, []);
+});
+
+test('Demo.createFit: a measure that throws or gives no number fits at scale 1, never NaN', () => {
+  for (const measure of [() => { throw new Error('no layout'); }, () => undefined, () => NaN, () => '325', () => -32, () => 0]) {
+    const page = startWithFit('?size=728x90', { measure });
+    assert.deepEqual(fitVars(page.wrap), ['728', '90', '1'], String(measure));
+  }
+});
+
+test('Demo.createFit: a page without #banner-fit throws a TypeError naming it', () => {
+  const { Demo } = load();
+  const page = fakePage();
+  const wrap = page.doc.getElementById('banner-fit');
+  wrap.parentNode.removeChild(wrap);
+  assert.throws(() => Demo.createFit({ document: page.doc, measure() { return 300; } }), (err) => err.name === 'TypeError' && err.message.includes('banner-fit'));
+});
+
+test('Demo.createFit reads only its env, never the page globals', () => {
+  const page = startWithFit('?size=728x90', { trapped: true, width: 325 });
+  page.fit.refresh();
+  button(page, 'size-switch', '300x250').click();
+  assert.deepEqual(fitVars(page.wrap), ['300', '250', '1']);
+});
+
+test('demo/demo.js: the only style writes are style.setProperty of the three --banner- properties', () => {
+  const source = code();
+  const uses = [...source.matchAll(/\.style\b/g)];
+  assert.ok(uses.length >= 1, 'createFit writes the properties');
+  for (const m of uses) {
+    assert.match(source.slice(m.index, m.index + 40), /^\.style\.setProperty\(\s*'--banner-(width|height|scale)'/, 'only setProperty with a literal --banner- name');
+  }
+  assert.doesNotMatch(source, /cssText|setAttribute\(\s*['"]style['"]|\.dataset|classList|innerHTML/);
+});
+
+// Runs the page like the browser, with the layout globals: getComputedStyle(el) gives the stage's
+// padding as '8px'-style strings, addEventListener records the window listeners.
+function startWithLayout(search, stageWidth, padding) {
+  const page = fakePage(PAGE_URL + search);
+  const stage = page.doc.getElementById('banner-fit').parentNode;
+  stage.clientWidth = stageWidth;
+  const listeners = [];
+  const styled = [];
+  const layout = { padding };
+  const context = vm.createContext({
+    document: page.doc,
+    history: page.history,
+    location: page.location,
+    setTimeout() { return 1; },
+    clearTimeout() {},
+    getComputedStyle(el) {
+      styled.push(el);
+      return { paddingLeft: layout.padding, paddingRight: layout.padding, getPropertyValue() { return ''; } };
+    },
+    addEventListener(type, fn) {
+      listeners.push({ type, fn });
+    },
+  });
+  const { manifestSource } = require(path.join(ROOT, 'build', 'build.js'));
+  vm.runInContext(manifestSource(SIZES), context);
+  vm.runInContext(read(SCRIPT_FILE), context, { filename: SCRIPT_FILE });
+  return { context, stage, listeners, styled, layout, wrap: page.doc.getElementById('banner-fit'), ...page };
+}
+
+test('Demo.start: fits the landing banner to the stage\'s content width', () => {
+  const page = startWithLayout('?size=728x90', 341, '8px');
+  assert.deepEqual(fitVars(page.wrap), ['728', '90', '0.446'], '375 px: 341 - 8 - 8 = 325');
+  assert.ok(page.styled.length >= 1 && page.styled.every((el) => el === page.stage), 'the stage\'s computed padding is read');
+  assertFrame(page, '728x90/?row=en', 728, 90);
+});
+
+test('Demo.start: re-fits on resize and orientationchange, and after every switch', () => {
+  const page = startWithLayout('?size=728x90', 341, '8px');
+  const types = page.listeners.map((l) => l.type).sort();
+  assert.deepEqual(types, ['orientationchange', 'resize']);
+  page.stage.clientWidth = 734;
+  page.layout.padding = '16px';
+  for (const l of page.listeners.filter((x) => x.type === 'resize')) {
+    l.fn({ type: 'resize' });
+  }
+  assert.deepEqual(fitVars(page.wrap), ['728', '90', '0.964'], '768 px');
+  page.stage.clientWidth = 286;
+  page.layout.padding = '8px';
+  for (const l of page.listeners.filter((x) => x.type === 'orientationchange')) {
+    l.fn({ type: 'orientationchange' });
+  }
+  assert.deepEqual(fitVars(page.wrap), ['728', '90', '0.37'], '320 px');
+  button(page, 'size-switch', '300x250').click();
+  assert.deepEqual(fitVars(page.wrap), ['300', '250', '0.9']);
+  assert.deepEqual(Object.keys(page.context).sort(), ['Demo', 'DemoManifest', 'addEventListener', 'clearTimeout', 'document', 'getComputedStyle', 'history', 'location', 'setTimeout'], 'no new globals');
+});
+
+test('Demo.start: without getComputedStyle or addEventListener the page still starts, at scale 1', () => {
+  const page = fakePage(`${PAGE_URL}?size=728x90`);
+  const context = vm.createContext({ document: page.doc, history: page.history, location: page.location, setTimeout() { return 1; }, clearTimeout() {} });
+  vm.runInContext(read(SCRIPT_FILE), context, { filename: SCRIPT_FILE });
+  assert.ok(context.Demo.controller, 'started');
+  const wrap = page.doc.getElementById('banner-fit');
+  assert.equal(wrap.style.getPropertyValue('--banner-scale'), '1');
 });

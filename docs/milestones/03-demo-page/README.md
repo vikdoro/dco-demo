@@ -112,7 +112,7 @@ Done when:
 Depends on: 3, 7.
 
 ## 9. Landing copy and responsive layout
-Status: todo
+Status: done
 
 A short headline and one-line explanation make the point in ten seconds, and the layout works on a phone: the banner scales down to fit narrow screens and the controls stack.
 
