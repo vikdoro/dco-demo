@@ -40,7 +40,7 @@ Done when:
 Depends on: 1.
 
 ## 3. Switches and replay
-Status: todo
+Status: done
 
 A viewer-location switch (London, Berlin, Budapest), a size switch and a replay button on the page reload or replay the banner in its iframe, and the page's address updates to the shareable state.
 

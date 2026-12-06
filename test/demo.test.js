@@ -522,3 +522,769 @@ test('Demo state works on the real build manifest via Demo.sizeNames', () => {
     assert.ok(fs.existsSync(path.join(ROOT, 'src', 'sizes', size)), `${size} is a real size folder`);
   }
 });
+
+// --- switches and replay (milestone 3, feature 3) ---------------------------------------------
+// Demo.createController(env) wires the page: it renders the location and size buttons, keeps the
+// state, loads the banner for it in a fresh iframe, writes the address with history.replaceState
+// and replays the banner. The page below is the real demo/index.html parsed into a small fake DOM
+// whose nodes have the real shapes the controller may use (the spec's "DOM API used" list).
+// Like Chrome, changing the src of an iframe that has already loaded adds a joint session history
+// entry (history.length grows, Back steps through banners); the first load of a newly inserted
+// iframe does not. The fake records every banner load in doc.loads.
+
+const PAGE_URL = 'http://localhost:8080/';
+const VOID_TAGS = new Set(['meta', 'link', 'br', 'img', 'input', 'hr']);
+
+function htmlAttrs(text) {
+  const out = [];
+  for (const m of text.matchAll(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
+    out.push([m[1].toLowerCase(), m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4] !== undefined ? m[4] : '']);
+  }
+  return out;
+}
+
+class FakeText {
+  constructor(text) {
+    this.nodeType = 3;
+    this.parentNode = null;
+    this.textContent = String(text);
+  }
+}
+
+class FakeElement {
+  constructor(doc, tagName) {
+    this.nodeType = 1;
+    this.ownerDocument = doc;
+    this.tagName = String(tagName).toUpperCase();
+    this.attrs = new Map();
+    this.childNodes = [];
+    this.parentNode = null;
+    this.listeners = [];
+  }
+  setAttribute(name, value) {
+    this.attrs.set(String(name).toLowerCase(), String(value));
+  }
+  getAttribute(name) {
+    const value = this.attrs.get(String(name).toLowerCase());
+    return value === undefined ? null : value;
+  }
+  hasAttribute(name) {
+    return this.attrs.has(String(name).toLowerCase());
+  }
+  removeAttribute(name) {
+    this.attrs.delete(String(name).toLowerCase());
+  }
+  get id() { return this.getAttribute('id') || ''; }
+  set id(value) { this.setAttribute('id', value); }
+  get className() { return this.getAttribute('class') || ''; }
+  set className(value) { this.setAttribute('class', value); }
+  get title() { return this.getAttribute('title') || ''; }
+  set title(value) { this.setAttribute('title', value); }
+  get hidden() { return this.hasAttribute('hidden'); }
+  set hidden(value) {
+    if (value) {
+      this.setAttribute('hidden', '');
+    } else {
+      this.removeAttribute('hidden');
+    }
+  }
+  get type() {
+    const type = this.getAttribute('type');
+    return this.tagName === 'BUTTON' ? (type === 'button' || type === 'reset' ? type : 'submit') : type || '';
+  }
+  set type(value) { this.setAttribute('type', value); }
+  get isConnected() {
+    let node = this;
+    while (node.parentNode) {
+      node = node.parentNode;
+    }
+    return node === this.ownerDocument.body;
+  }
+  get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+  get firstChild() { return this.childNodes[0] || null; }
+  get textContent() { return this.childNodes.map((n) => n.textContent).join(''); }
+  set textContent(value) {
+    for (const n of this.childNodes) {
+      n.parentNode = null;
+    }
+    this.childNodes = [];
+    const text = String(value);
+    if (text !== '') {
+      this.appendChild(new FakeText(text));
+    }
+  }
+  appendChild(child) {
+    if (child.parentNode) {
+      child.parentNode.removeChild(child);
+    }
+    this.childNodes.push(child);
+    child.parentNode = this;
+    inserted(child);
+    return child;
+  }
+  replaceChild(newChild, oldChild) {
+    const i = this.childNodes.indexOf(oldChild);
+    if (i === -1) {
+      throw new Error('NotFoundError: not a child');
+    }
+    if (newChild.parentNode) {
+      newChild.parentNode.removeChild(newChild);
+    }
+    this.childNodes.splice(this.childNodes.indexOf(oldChild), 1, newChild);
+    oldChild.parentNode = null;
+    newChild.parentNode = this;
+    inserted(newChild);
+    return oldChild;
+  }
+  removeChild(child) {
+    const i = this.childNodes.indexOf(child);
+    if (i === -1) {
+      throw new Error('NotFoundError: not a child');
+    }
+    this.childNodes.splice(i, 1);
+    child.parentNode = null;
+    return child;
+  }
+  addEventListener(type, fn) {
+    this.listeners.push({ type, fn });
+  }
+  removeEventListener(type, fn) {
+    this.listeners = this.listeners.filter((l) => l.type !== type || l.fn !== fn);
+  }
+  // A real click: the event bubbles from the element up to the body.
+  click() {
+    const event = { type: 'click', target: this, currentTarget: null, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} };
+    for (let node = this; node; node = node.parentNode) {
+      event.currentTarget = node;
+      for (const l of (node.listeners || []).slice()) {
+        if (l.type === 'click') {
+          l.fn.call(node, event);
+        }
+      }
+    }
+  }
+  focus() {}
+}
+
+// Starts the first load of every iframe (with a src) in a subtree that was just inserted.
+function inserted(node) {
+  if (node.nodeType !== 1 || !node.isConnected) {
+    return;
+  }
+  if (node instanceof FakeFrame) {
+    node.connect();
+  }
+  for (const child of node.childNodes) {
+    inserted(child);
+  }
+}
+
+// An iframe: src reads back as an absolute URL, a src write on a connected frame starts a load
+// (even with the same value), and so does inserting a frame that has a src.
+class FakeFrame extends FakeElement {
+  constructor(doc) {
+    super(doc, 'iframe');
+    this.loaded = false;
+    this.win = null;
+  }
+  setAttribute(name, value) {
+    super.setAttribute(name, value);
+    if (String(name).toLowerCase() === 'src' && this.isConnected) {
+      this.load();
+    }
+  }
+  connect() {
+    if (!this.loaded && this.getAttribute('src') !== null) {
+      this.load();
+    }
+  }
+  load() {
+    const doc = this.ownerDocument;
+    if (this.loaded) {
+      doc.history.length += 1; // a navigation of a frame that already shows a page: a new joint history entry
+    }
+    this.loaded = true;
+    doc.loads.push(this.getAttribute('src'));
+  }
+  get src() {
+    const src = this.getAttribute('src');
+    return src === null ? '' : new URL(src, this.ownerDocument.location.href).href;
+  }
+  set src(value) { this.setAttribute('src', value); }
+  get width() { return this.getAttribute('width') || ''; }
+  set width(value) { this.setAttribute('width', value); }
+  get height() { return this.getAttribute('height') || ''; }
+  set height(value) { this.setAttribute('height', value); }
+  get contentWindow() { return this.isConnected ? this.win : null; }
+}
+
+function fakeLocation(url) {
+  const u = new URL(url);
+  return { href: u.href, origin: u.origin, pathname: u.pathname, search: u.search, hash: u.hash };
+}
+
+// history: replaceState/pushState(state, title, url) as in a browser, url resolved against the
+// current address, and location updated to match.
+function fakeHistory(location) {
+  const history = { calls: [], length: 1 };
+  function write(method, args) {
+    if (args.length < 2) {
+      throw new TypeError(`${method}: 2 arguments required`);
+    }
+    history.calls.push({ method, state: args[0], title: args[1], url: args[2] });
+    if (args[2] !== undefined && args[2] !== null) {
+      const u = new URL(String(args[2]), location.href);
+      if (u.origin !== location.origin) {
+        throw new Error('SecurityError: cross-origin history URL');
+      }
+      Object.assign(location, { href: u.href, pathname: u.pathname, search: u.search, hash: u.hash });
+    }
+  }
+  history.replaceState = function () { write('replaceState', arguments); };
+  history.pushState = function () {
+    history.length += 1;
+    write('pushState', arguments);
+  };
+  return history;
+}
+
+// The real demo/index.html <body>, parsed into fake nodes.
+function fakePage(url = PAGE_URL) {
+  const location = fakeLocation(url);
+  const history = fakeHistory(location);
+  const doc = {
+    location,
+    history,
+    loads: [],
+    createElement(tag) {
+      return String(tag).toLowerCase() === 'iframe' ? new FakeFrame(doc) : new FakeElement(doc, tag);
+    },
+    createTextNode(text) {
+      return new FakeText(text);
+    },
+    getElementById(id) {
+      const walkTree = (node) => {
+        if (node.nodeType !== 1) {
+          return null;
+        }
+        if (node.getAttribute('id') === id) {
+          return node;
+        }
+        for (const child of node.childNodes) {
+          const found = walkTree(child);
+          if (found) {
+            return found;
+          }
+        }
+        return null;
+      };
+      return walkTree(doc.body);
+    },
+  };
+  doc.body = new FakeElement(doc, 'body');
+  const html = read(HTML_FILE);
+  const body = html.slice(html.indexOf('>', html.indexOf('<body')) + 1, html.indexOf('</body>'));
+  const stack = [doc.body];
+  for (const m of body.matchAll(/<!--[\s\S]*?-->|<(\/)?([a-zA-Z][a-zA-Z0-9]*)([^>]*)>|([^<]+)/g)) {
+    const top = stack[stack.length - 1];
+    if (m[4] !== undefined) {
+      if (m[4].trim() !== '') {
+        top.appendChild(new FakeText(m[4].replace(/\s+/g, ' ')));
+      }
+    } else if (m[2] !== undefined && m[1]) {
+      const tag = m[2].toUpperCase();
+      while (stack.length > 1 && stack.pop().tagName !== tag) {
+        // close any element left open
+      }
+    } else if (m[2] !== undefined) {
+      const el = doc.createElement(m[2]);
+      for (const [name, value] of htmlAttrs(m[3])) {
+        el.setAttribute(name, value);
+      }
+      top.appendChild(el);
+      if (!VOID_TAGS.has(m[2].toLowerCase()) && !/\/\s*$/.test(m[3])) {
+        stack.push(el);
+      }
+    }
+  }
+  assert.ok(doc.getElementById('banner-frame') instanceof FakeFrame, 'the page has the banner iframe');
+  doc.loads.length = 0; // the page's own first load is not a load by the controller
+  return { doc, location, history, loads: doc.loads };
+}
+
+// The banner iframe now in the page.
+function frameOf(page) {
+  return page.doc.getElementById('banner-frame');
+}
+
+// Every iframe in the page.
+function framesIn(page) {
+  const out = [];
+  const walkTree = (node) => {
+    if (node instanceof FakeFrame) {
+      out.push(node);
+    }
+    for (const child of node.childNodes || []) {
+      walkTree(child);
+    }
+  };
+  walkTree(page.doc.body);
+  return out;
+}
+
+// A same-origin banner window: Banner.replay returns what replayResult says.
+function bannerWindow(replayResult = true) {
+  const win = {
+    replays: 0,
+    reloads: 0,
+    Banner: { replay() { win.replays += 1; return replayResult; } },
+    location: { reload() { win.reloads += 1; } },
+  };
+  return win;
+}
+
+// A cross-origin window: reading anything but location throws a SecurityError, and so does
+// anything on that location, as in a browser.
+function crossOriginWindow() {
+  const blocked = () => {
+    const err = new Error('Blocked a frame with origin "http://localhost:8080" from accessing a cross-origin frame.');
+    err.name = 'SecurityError';
+    throw err;
+  };
+  const loc = new Proxy({}, { get: blocked, has: blocked });
+  return new Proxy({}, { get: (target, name) => (name === 'location' ? loc : blocked()), has: blocked });
+}
+
+function loadTrappedWithHistory() {
+  const context = load();
+  for (const name of ['window', 'document', 'location', 'history', 'self', 'top', 'parent', 'DemoManifest', 'Banner']) {
+    Object.defineProperty(context, name, {
+      get() {
+        throw new Error(`read the page global ${name}`);
+      },
+    });
+  }
+  return context;
+}
+
+function start(search = '', options = {}) {
+  const context = options.trapped ? loadTrappedWithHistory() : load();
+  const page = fakePage(options.url || PAGE_URL + search);
+  const sizes = options.sizes || SIZES;
+  const controller = context.Demo.createController({ document: page.doc, history: page.history, location: page.location, sizes });
+  return { Demo: context.Demo, controller, sizes, ...page };
+}
+
+function buttons(page, id) {
+  return page.doc.getElementById(id).children.filter((el) => el.tagName === 'BUTTON');
+}
+
+function button(page, id, label) {
+  const found = buttons(page, id).filter((el) => el.textContent.trim() === label);
+  assert.equal(found.length, 1, `one ${label} button in #${id}`);
+  return found[0];
+}
+
+function pressedMap(page, id) {
+  const out = {};
+  for (const el of buttons(page, id)) {
+    out[el.textContent.trim()] = el.getAttribute('aria-pressed');
+  }
+  return out;
+}
+
+function status(page) {
+  return page.doc.getElementById('demo-status').textContent;
+}
+
+// The one banner iframe shows url at its size, with the page's id, class and title, and the
+// session history has no entry beyond the page itself.
+function assertFrame(page, url, width, height) {
+  const frames = framesIn(page);
+  assert.equal(frames.length, 1, 'exactly one iframe');
+  const frame = frames[0];
+  assert.equal(frame, frameOf(page));
+  assert.equal(frame.getAttribute('src'), url);
+  assert.equal(frame.src, new URL(url, page.location.href).href);
+  assert.equal(frame.getAttribute('width'), String(width));
+  assert.equal(frame.getAttribute('height'), String(height));
+  assert.equal(frame.getAttribute('class'), 'banner-frame');
+  assert.equal(frame.getAttribute('title'), 'Vela Air banner preview');
+  assert.equal(frame.parentNode.getAttribute('class'), 'stage', 'still in the stage');
+  assert.equal(page.history.length, 1, 'no session history entry: Back leaves the page');
+}
+
+const ALL_FALSE_LOCATIONS = { London: 'false', Berlin: 'false', Budapest: 'false' };
+
+test('demo/index.html: the controls are hidden markup before the banner, filled by the script', () => {
+  const html = read(HTML_FILE);
+  const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
+  const controls = /<section\b([^>]*)>([\s\S]*?)<\/section>/.exec(main);
+  assert.ok(controls, 'a controls section in main');
+  const a = Object.fromEntries(htmlAttrs(controls[1]));
+  assert.equal(a.id, 'demo-controls');
+  assert.ok('hidden' in a, 'hidden until the script shows it (the page without JS shows only the default banner)');
+  assert.ok(a['aria-label'] && a['aria-label'].trim() !== '', 'the section is labelled');
+  assert.ok(main.indexOf('id="demo-controls"') < main.indexOf('<iframe'), 'controls come before the banner in focus order');
+  const inner = controls[2];
+  assert.match(inner, /<fieldset class="switch">\s*<legend>Viewer location<\/legend>\s*<div id="location-switch" class="switch-buttons"><\/div>\s*<\/fieldset>/);
+  assert.match(inner, /<fieldset class="switch">\s*<legend>Size<\/legend>\s*<div id="size-switch" class="switch-buttons"><\/div>\s*<\/fieldset>/);
+  assert.match(inner, /<button type="button" id="replay-button" class="replay-button">Replay<\/button>/);
+  assert.match(inner, /<p id="demo-status" class="status" role="status" aria-live="polite"><\/p>/);
+  assert.equal((html.match(/<button\b/g) || []).length, 1, 'location and size buttons are rendered by the script, not written in the page');
+  assert.doesNotMatch(html, /\son[a-z]+\s*=/i, 'no inline event handlers');
+  assert.doesNotMatch(html, /\sstyle\s*=/i, 'no inline styles');
+  assert.doesNotMatch(html, /London|Berlin|Budapest|728x90|300x600/, 'labels and sizes come from Demo.LOCATIONS and the manifest');
+});
+
+test('demo/demo.css: pressed buttons and keyboard focus are styled, hidden stays hidden', () => {
+  const css = read(STYLE_FILE);
+  assert.match(css, /\[aria-pressed="true"\]/, 'a pressed style');
+  assert.match(css, /:focus-visible/, 'a visible focus style');
+  assert.match(css, /\[hidden\]\s*\{[^}]*display:\s*none/, 'an author display rule never shows a hidden element');
+});
+
+test('Demo.sizeDimensions: width and height from a size name, null for anything else', () => {
+  const { Demo } = load();
+  assert.deepEqual(plain(Demo.sizeDimensions('728x90')), { width: 728, height: 90 });
+  assert.deepEqual(plain(Demo.sizeDimensions('300x600')), { width: 300, height: 600 });
+  for (const bad of ['', '728X90', 'x90', '728x', '0x90', '728x0', '0728x90', ' 728x90', '../x', null, undefined, 728, {}, '1e3x90']) {
+    assert.equal(Demo.sizeDimensions(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('Demo.describeState: the city (or the broken row), the size, and the image option when not normal', () => {
+  const { Demo } = load();
+  assert.equal(Demo.describeState(state(), SIZES), 'London, 300x250');
+  assert.equal(Demo.describeState(state({ location: 'berlin', size: '728x90' }), SIZES), 'Berlin, 728x90');
+  assert.equal(Demo.describeState(state({ location: 'budapest', broken: true }), SIZES), 'broken row, 300x250');
+  assert.equal(Demo.describeState(state({ image: 'fail' }), SIZES), `London, 300x250, ${Demo.IMAGE_MODES[1].label}`);
+  assert.equal(Demo.describeState({ location: 'paris' }, SIZES), 'London, 300x250', 'normalised first');
+});
+
+test('controller: the landing page shows the buttons, London and 300x250 pressed, and leaves the iframe and address alone', () => {
+  const page = start('');
+  const original = frameOf(page);
+  assert.equal(page.doc.getElementById('demo-controls').hidden, false, 'controls shown');
+  const locs = buttons(page, 'location-switch');
+  assert.deepEqual(locs.map((b) => b.textContent.trim()), ['London', 'Berlin', 'Budapest'], 'labelled by city, table order');
+  assert.deepEqual(buttons(page, 'size-switch').map((b) => b.textContent.trim()), SIZES, 'manifest order');
+  for (const b of locs.concat(buttons(page, 'size-switch'))) {
+    assert.equal(b.getAttribute('type'), 'button', 'type="button"');
+    assert.equal(b.getAttribute('class'), 'switch-button');
+  }
+  assert.deepEqual(pressedMap(page, 'location-switch'), { London: 'true', Berlin: 'false', Budapest: 'false' });
+  assert.deepEqual(pressedMap(page, 'size-switch'), { '300x250': 'true', '300x600': 'false', '728x90': 'false' });
+  assert.deepEqual(page.loads, [], 'the iframe already shows the landing state: not reloaded');
+  assert.equal(frameOf(page), original, 'the same iframe element');
+  assertFrame(page, '300x250/?row=en', 300, 250);
+  assert.deepEqual(page.history.calls, [], 'no history call on load');
+  assert.equal(status(page), 'Showing London, 300x250');
+  assert.deepEqual(plain(page.controller.getState()), DEFAULT_STATE);
+  assert.equal(page.controller.getFrame(), original);
+});
+
+test('controller: a page opened with ?loc=berlin&size=728x90 starts in that state, with no history entry', () => {
+  const page = start('?loc=berlin&size=728x90');
+  assert.deepEqual(pressedMap(page, 'location-switch'), { London: 'false', Berlin: 'true', Budapest: 'false' });
+  assert.deepEqual(pressedMap(page, 'size-switch'), { '300x250': 'false', '300x600': 'false', '728x90': 'true' });
+  assert.deepEqual(page.loads, ['728x90/?row=de'], 'one load of the state URL');
+  assertFrame(page, '728x90/?row=de', 728, 90);
+  assert.deepEqual(page.history.calls, [], 'the pasted address is kept as it is');
+  assert.equal(status(page), 'Showing Berlin, 728x90');
+  assert.equal(page.controller.getFrame(), frameOf(page));
+});
+
+test('controller: a messy or unknown address starts in the parsed state and is not rewritten on load', () => {
+  const page = start('?loc=PARIS&size=160x600&utm_source=x');
+  assert.deepEqual(plain(page.controller.getState()), DEFAULT_STATE);
+  assert.deepEqual(page.loads, []);
+  assert.deepEqual(page.history.calls, []);
+  assert.equal(page.location.search, '?loc=PARIS&size=160x600&utm_source=x');
+});
+
+test('controller: a location click loads the state URL in a fresh iframe, updates aria-pressed and replaces the address', () => {
+  const page = start('');
+  const old = frameOf(page);
+  button(page, 'location-switch', 'Berlin').click();
+  assert.deepEqual(page.loads, ['300x250/?row=de']);
+  assertFrame(page, '300x250/?row=de', 300, 250);
+  assert.notEqual(frameOf(page), old, 'a new iframe element, so the switch adds no history entry');
+  assert.equal(old.parentNode, null, 'the old iframe is gone');
+  assert.equal(page.controller.getFrame(), frameOf(page));
+  assert.deepEqual(pressedMap(page, 'location-switch'), { London: 'false', Berlin: 'true', Budapest: 'false' });
+  assert.deepEqual(pressedMap(page, 'size-switch'), { '300x250': 'true', '300x600': 'false', '728x90': 'false' }, 'size unchanged');
+  assert.deepEqual(page.history.calls, [{ method: 'replaceState', state: null, title: '', url: '/?loc=berlin' }]);
+  assert.equal(page.location.search, '?loc=berlin');
+  assert.equal(status(page), 'Showing Berlin, 300x250');
+});
+
+test('controller: a size click loads that size at its dimensions and keeps the location', () => {
+  const page = start('?loc=budapest');
+  button(page, 'size-switch', '728x90').click();
+  assert.deepEqual(page.loads, ['300x250/?row=hu', '728x90/?row=hu']);
+  assertFrame(page, '728x90/?row=hu', 728, 90);
+  assert.deepEqual(pressedMap(page, 'location-switch'), { London: 'false', Berlin: 'false', Budapest: 'true' });
+  assert.deepEqual(pressedMap(page, 'size-switch'), { '300x250': 'false', '300x600': 'false', '728x90': 'true' });
+  assert.equal(page.history.calls.at(-1).url, '/?loc=budapest&size=728x90');
+  button(page, 'size-switch', '300x600').click();
+  assertFrame(page, '300x600/?row=hu', 300, 600);
+  assert.equal(status(page), 'Showing Budapest, 300x600');
+});
+
+test('controller: the address is always the page path plus Demo.stateToSearch, the default state has no query', () => {
+  const page = start('');
+  const clicks = [['location-switch', 'Budapest'], ['size-switch', '300x600'], ['location-switch', 'London'], ['size-switch', '300x250']];
+  const expected = ['/?loc=budapest', '/?loc=budapest&size=300x600', '/?size=300x600', '/'];
+  clicks.forEach(([id, label], i) => {
+    button(page, id, label).click();
+    const call = page.history.calls.at(-1);
+    assert.equal(call.method, 'replaceState');
+    assert.equal(call.url, expected[i]);
+    assert.equal(call.url, page.location.pathname + page.Demo.stateToSearch(page.controller.getState(), SIZES));
+    assert.deepEqual(plain(page.Demo.parseState(page.location.search, SIZES)), plain(page.controller.getState()), 'the address parses back to the state');
+  });
+  assert.equal(page.history.calls.length, 4);
+  assert.ok(page.history.calls.every((c) => c.method === 'replaceState'), 'never pushState');
+  assert.equal(page.history.length, 1);
+});
+
+test('controller: the address keeps the page path at any base path, read at the time of the click', () => {
+  for (const url of ['http://localhost:8094/some/base/', 'http://localhost:8094/some/base/index.html']) {
+    const page = start('', { url });
+    button(page, 'location-switch', 'Berlin').click();
+    assert.equal(page.history.calls.at(-1).url, `${new URL(url).pathname}?loc=berlin`);
+    assert.equal(frameOf(page).src, `http://localhost:8094/some/base/300x250/?row=de`);
+    button(page, 'location-switch', 'London').click();
+    assert.equal(page.history.calls.at(-1).url, new URL(url).pathname);
+  }
+  const page = start('');
+  page.location.pathname = '/moved/'; // e.g. a later replaceState by someone else
+  button(page, 'size-switch', '728x90').click();
+  assert.equal(page.history.calls.at(-1).url, '/moved/?size=728x90');
+});
+
+test('controller: clicking the pressed button replays the banner instead of reloading it', () => {
+  const page = start('?loc=berlin');
+  page.loads.length = 0;
+  const win = bannerWindow(true);
+  frameOf(page).win = win;
+  button(page, 'location-switch', 'Berlin').click();
+  button(page, 'size-switch', '300x250').click();
+  assert.equal(win.replays, 2);
+  assert.deepEqual(page.loads, [], 'no reload');
+  assert.deepEqual(page.history.calls, [], 'nothing to write');
+  assert.equal(pressedMap(page, 'location-switch').Berlin, 'true');
+  assert.equal(status(page), 'Replaying Berlin, 300x250');
+});
+
+test('controller: replay calls Banner.replay in the same-origin iframe', () => {
+  const page = start('?size=728x90');
+  page.loads.length = 0;
+  const frame = frameOf(page);
+  const win = bannerWindow(true);
+  frame.win = win;
+  assert.equal(page.controller.replay(), 'replayed');
+  page.doc.getElementById('replay-button').click();
+  assert.equal(win.replays, 2);
+  assert.equal(win.reloads, 0);
+  assert.deepEqual(page.loads, []);
+  assert.equal(frameOf(page), frame, 'the same iframe');
+  assert.deepEqual(page.history.calls, []);
+  assert.equal(status(page), 'Replaying London, 728x90');
+});
+
+test('controller: replay reloads the banner in a fresh iframe when Banner.replay is missing, false, throws, or the frame is cross-origin', () => {
+  const throwing = bannerWindow(true);
+  throwing.Banner.replay = () => { throw new Error('boom'); };
+  const cases = [
+    ['no window', null],
+    ['no Banner yet', { location: { reload() {} } }],
+    ['Banner without replay', { Banner: {}, location: { reload() {} } }],
+    ['replay is not a function', { Banner: { replay: true }, location: { reload() {} } }],
+    ['no timeline yet (replay returns false)', bannerWindow(false)],
+    ['replay throws', throwing],
+    ['cross-origin', crossOriginWindow()],
+  ];
+  for (const [name, win] of cases) {
+    const page = start('?loc=budapest&size=300x600');
+    page.loads.length = 0;
+    const old = frameOf(page);
+    old.win = win;
+    let result;
+    assert.doesNotThrow(() => { result = page.controller.replay(); }, name);
+    assert.equal(result, 'reloaded', name);
+    assert.deepEqual(page.loads, ['300x600/?row=hu'], `${name}: the state URL is loaded again`);
+    assert.notEqual(frameOf(page), old, `${name}: in a fresh iframe`);
+    assertFrame(page, '300x600/?row=hu', 300, 600);
+    assert.doesNotThrow(() => page.doc.getElementById('replay-button').click(), `${name}: the button never throws`);
+    assert.equal(page.loads.length, 2, name);
+    assert.deepEqual(page.history.calls, [], name);
+    assert.equal(page.history.length, 1, name);
+  }
+});
+
+test('controller: setState merges, normalises, loads and writes the address (the hook for the broken and image options)', () => {
+  const page = start('?loc=berlin');
+  page.loads.length = 0;
+  const next = page.controller.setState({ broken: true });
+  assert.deepEqual(plain(next), { location: 'berlin', size: '300x250', broken: true, image: 'none' });
+  assert.deepEqual(page.loads, ['300x250/?row=broken']);
+  assert.deepEqual(pressedMap(page, 'location-switch'), ALL_FALSE_LOCATIONS, 'no city is pressed while the broken row shows');
+  assert.equal(page.history.calls.at(-1).url, '/?loc=berlin&broken=1');
+  assert.equal(status(page), 'Showing broken row, 300x250');
+  button(page, 'location-switch', 'Berlin').click();
+  assert.deepEqual(plain(page.controller.getState()), { location: 'berlin', size: '300x250', broken: false, image: 'none' }, 'a city click clears broken');
+  assert.equal(frameOf(page).getAttribute('src'), '300x250/?row=de');
+  page.controller.setState({ image: 'fail' });
+  assert.equal(frameOf(page).getAttribute('src'), '300x250/?row=de&image=fail');
+  button(page, 'size-switch', '728x90').click();
+  assertFrame(page, '728x90/?row=de&image=fail', 728, 90);
+  assert.equal(page.history.calls.at(-1).url, '/?loc=berlin&size=728x90&image=fail');
+  page.controller.setState({ location: 'paris', size: '1x1', extra: 1 });
+  assert.deepEqual(plain(page.controller.getState()), { location: 'london', size: '300x250', broken: false, image: 'fail' }, 'unknown values fall back');
+  for (const bad of [null, undefined, 'berlin', 1]) {
+    assert.doesNotThrow(() => page.controller.setState(bad), String(bad));
+  }
+});
+
+test('controller: getState returns a copy, and a setState that keeps the URL replays', () => {
+  const page = start('');
+  const s = page.controller.getState();
+  s.location = 'berlin';
+  assert.equal(page.controller.getState().location, 'london');
+  const win = bannerWindow(true);
+  frameOf(page).win = win;
+  page.controller.setState({ location: 'london' });
+  assert.equal(win.replays, 1);
+  assert.deepEqual(page.loads, []);
+});
+
+test('controller: a page opened with ?broken=1 presses no city; any city click shows that city', () => {
+  const page = start('?broken=1&size=300x600');
+  assert.deepEqual(page.loads, ['300x600/?row=broken']);
+  assert.deepEqual(pressedMap(page, 'location-switch'), ALL_FALSE_LOCATIONS);
+  button(page, 'location-switch', 'London').click();
+  assert.equal(frameOf(page).getAttribute('src'), '300x600/?row=en', 'London is not "already pressed" while broken');
+  assert.equal(pressedMap(page, 'location-switch').London, 'true');
+  assert.equal(page.history.calls.at(-1).url, '/?size=300x600');
+});
+
+test('controller: aria-pressed is always the string true or false, exactly one per group', () => {
+  const page = start('');
+  const sequence = [['size-switch', '728x90'], ['location-switch', 'Budapest'], ['size-switch', '300x600'], ['location-switch', 'Budapest'], ['location-switch', 'London']];
+  for (const [id, label] of sequence) {
+    button(page, id, label).click();
+    for (const group of ['location-switch', 'size-switch']) {
+      const values = Object.values(pressedMap(page, group));
+      assert.ok(values.every((v) => v === 'true' || v === 'false'), `${group}: ${values}`);
+      assert.equal(values.filter((v) => v === 'true').length, 1, `${group}: one pressed`);
+    }
+    assert.equal(pressedMap(page, id)[label], 'true');
+  }
+});
+
+test('controller: every location and size is reachable in at most two clicks from the landing page', () => {
+  const { manifestSource, listSizes } = require(path.join(ROOT, 'build', 'build.js'));
+  const manifest = vm.createContext({});
+  vm.runInContext(manifestSource(listSizes(ROOT)), manifest);
+  const { Demo } = load();
+  const sizes = Demo.sizeNames(manifest.DemoManifest);
+  assert.ok(sizes.length >= 3);
+  let combinations = 0;
+  for (const loc of Demo.LOCATIONS) {
+    for (const size of sizes) {
+      for (const order of [['location', 'size'], ['size', 'location']]) {
+        const page = start('', { sizes });
+        let clicks = 0;
+        for (const which of order) {
+          const target = which === 'location' ? button(page, 'location-switch', loc.label) : button(page, 'size-switch', size);
+          if (target.getAttribute('aria-pressed') !== 'true') {
+            target.click();
+            clicks += 1;
+          }
+        }
+        assert.ok(clicks <= 2, `${loc.label} ${size}: ${clicks} clicks`);
+        const expected = { location: loc.key, size, broken: false, image: 'none' };
+        assert.deepEqual(plain(page.controller.getState()), expected, `${loc.label} ${size} (${order.join(' then ')})`);
+        const dims = Demo.sizeDimensions(size);
+        assertFrame(page, Demo.bannerUrl(expected, sizes), dims.width, dims.height);
+        assert.equal(page.loads.length, clicks, 'one load per click');
+      }
+      combinations += 1;
+    }
+  }
+  assert.equal(combinations, Demo.LOCATIONS.length * sizes.length);
+});
+
+test('controller: with no sizes from the manifest it shows no size buttons and still switches location', () => {
+  const page = start('', { sizes: [] });
+  assert.deepEqual(buttons(page, 'size-switch'), []);
+  button(page, 'location-switch', 'Budapest').click();
+  assertFrame(page, '300x250/?row=hu', 300, 250);
+});
+
+test('controller: it reads only its env, never window, document, location, history or Banner globals', () => {
+  const page = start('?loc=berlin', { trapped: true });
+  button(page, 'size-switch', '728x90').click();
+  frameOf(page).win = bannerWindow(true);
+  assert.equal(page.controller.replay(), 'replayed');
+  page.controller.replay();
+  frameOf(page).win = null;
+  assert.equal(page.controller.replay(), 'reloaded');
+  assertFrame(page, '728x90/?row=de', 728, 90);
+});
+
+test('controller: a page without one of its elements throws a TypeError naming the id', () => {
+  for (const id of ['banner-frame', 'demo-controls', 'location-switch', 'size-switch', 'replay-button', 'demo-status']) {
+    const { Demo } = load();
+    const page = fakePage();
+    const el = page.doc.getElementById(id);
+    el.parentNode.removeChild(el);
+    assert.throws(
+      () => Demo.createController({ document: page.doc, history: page.history, location: page.location, sizes: SIZES }),
+      (err) => err.name === 'TypeError' && err.message.includes(id), // a TypeError of the vm context
+      id,
+    );
+  }
+});
+
+test('Demo.start: the page starts itself when demo.js loads in it, reading the globals then', () => {
+  const page = fakePage(`${PAGE_URL}?loc=budapest`);
+  const { manifestSource } = require(path.join(ROOT, 'build', 'build.js'));
+  const context = vm.createContext({ document: page.doc, history: page.history, location: page.location });
+  vm.runInContext(manifestSource(SIZES), context);
+  vm.runInContext(read(SCRIPT_FILE), context, { filename: SCRIPT_FILE });
+  assert.equal(page.doc.getElementById('demo-controls').hidden, false);
+  assert.deepEqual(buttons(page, 'size-switch').map((b) => b.textContent.trim()), SIZES, 'sizes from the global DemoManifest');
+  assert.equal(context.Demo.controller.getState().location, 'budapest');
+  assert.deepEqual(page.loads, ['300x250/?row=hu']);
+  button(page, 'location-switch', 'Berlin').click();
+  assert.equal(page.history.calls.at(-1).url, '/?loc=berlin');
+  assert.equal(page.history.length, 1);
+});
+
+test('Demo.start: no auto-start without a document or without the controls, and nothing throws', () => {
+  assert.deepEqual(Object.keys(load()), ['Demo']);
+  assert.equal(load().Demo.controller, undefined);
+  const page = fakePage();
+  const controls = page.doc.getElementById('demo-controls');
+  controls.parentNode.removeChild(controls);
+  const context = vm.createContext({ document: page.doc, history: page.history, location: page.location });
+  assert.doesNotThrow(() => vm.runInContext(read(SCRIPT_FILE), context, { filename: SCRIPT_FILE }));
+  assert.equal(context.Demo.controller, undefined);
+  assert.deepEqual(page.loads, []);
+  for (const document of [null, {}, { getElementById: 1 }]) {
+    const odd = vm.createContext({ document });
+    assert.doesNotThrow(() => vm.runInContext(read(SCRIPT_FILE), odd, { filename: SCRIPT_FILE }), JSON.stringify(document));
+    assert.equal(odd.Demo.controller, undefined);
+  }
+});
+
+test('Demo.start: a missing manifest still starts the page with London 300x250 and no size buttons', () => {
+  const page = fakePage();
+  const context = vm.createContext({ document: page.doc, history: page.history, location: page.location });
+  vm.runInContext(read(SCRIPT_FILE), context, { filename: SCRIPT_FILE });
+  assert.deepEqual(buttons(page, 'size-switch'), []);
+  assert.deepEqual(plain(context.Demo.controller.getState()), DEFAULT_STATE);
+});

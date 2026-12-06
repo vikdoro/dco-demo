@@ -10,6 +10,17 @@
 //   Demo.stateToSearch(state, sizes)    the page's own query string for a state ('' for the default)
 //   Demo.bannerUrl(state, sizes)        the iframe src, relative to the page: 728x90/?row=de[&image=fail]
 // Tables: Demo.LOCATIONS (key, label, row), DEFAULT_LOCATION, DEFAULT_SIZE, BROKEN_ROW, IMAGE_MODES.
+// The page's controls (feature 3):
+//   Demo.sizeDimensions(size)           { width, height } for '<w>x<h>', else null (pure)
+//   Demo.describeState(state, sizes)    'Berlin, 728x90', 'broken row, 728x90' (+ ', <image label>') (pure)
+//   Demo.createController(env)          wires the page: env = { document, history, location, sizes };
+//                                       renders the switches, loads each state in a fresh iframe, writes the
+//                                       address with history.replaceState, replays; returns
+//                                       { getState, setState, replay, getFrame }. Reads only env.
+//   Demo.start()                        the only code that reads the page globals (document, history,
+//                                       location, DemoManifest), at call time; returns a controller
+//   the last statement of this file calls Demo.start() when the page has #demo-controls and keeps the
+//   result in Demo.controller
 var Demo = Demo || {};
 
 Demo.LOCATIONS = [ // viewer location -> ?row= key of the banner; order = button order
@@ -190,4 +201,205 @@ Demo.IMAGE_MODES = [ // the first entry is the default ("no change"); add a mode
     }
     return url;
   };
+
+  // { width, height } (numbers) for a size name like 728x90; null for anything else.
+  Demo.sizeDimensions = function (size) {
+    if (typeof size !== 'string' || !/^[1-9]\d*x[1-9]\d*$/.test(size)) {
+      return null;
+    }
+    var parts = size.split('x');
+    return { width: Number(parts[0]), height: Number(parts[1]) };
+  };
+
+  // The state in words: '<City>, <size>', or 'broken row, <size>', plus ', <image label>' when the
+  // image option is not the default.
+  Demo.describeState = function (state, sizes) {
+    var s = Demo.normalise(state, sizes);
+    var text = 'broken row';
+    var i;
+    if (!s.broken) {
+      for (i = 0; i < Demo.LOCATIONS.length; i++) {
+        if (Demo.LOCATIONS[i].key === s.location) {
+          text = Demo.LOCATIONS[i].label;
+        }
+      }
+    }
+    text += ', ' + s.size;
+    if (s.image !== Demo.IMAGE_MODES[0].key) {
+      for (i = 0; i < Demo.IMAGE_MODES.length; i++) {
+        if (Demo.IMAGE_MODES[i].key === s.image) {
+          text += ', ' + Demo.IMAGE_MODES[i].label;
+        }
+      }
+    }
+    return text;
+  };
+
+  var ELEMENT_IDS = ['banner-frame', 'demo-controls', 'location-switch', 'size-switch', 'replay-button', 'demo-status'];
+
+  // Wires the page. env = { document, history, location, sizes }; everything the page does goes
+  // through env, so a test can pass fakes. Throws a TypeError naming the id of a missing element.
+  Demo.createController = function (env) {
+    var doc = env.document;
+    var hist = env.history;
+    var loc = env.location;
+    var sizes = env.sizes;
+    var els = {};
+    var i;
+    for (i = 0; i < ELEMENT_IDS.length; i++) {
+      els[ELEMENT_IDS[i]] = doc.getElementById(ELEMENT_IDS[i]);
+      if (els[ELEMENT_IDS[i]] === null || els[ELEMENT_IDS[i]] === undefined) {
+        throw new TypeError('the demo page has no #' + ELEMENT_IDS[i]);
+      }
+    }
+    var frame = els['banner-frame'];
+    var state = Demo.parseState(loc.search, sizes);
+    var pressedRules = []; // { el, isPressed(state) } for every switch button
+
+    function copyState() {
+      return Demo.normalise(state, sizes);
+    }
+
+    function updatePressed() {
+      for (var k = 0; k < pressedRules.length; k++) {
+        pressedRules[k].el.setAttribute('aria-pressed', pressedRules[k].isPressed() ? 'true' : 'false');
+      }
+    }
+
+    function setStatus(prefix) {
+      els['demo-status'].textContent = prefix + ' ' + Demo.describeState(state, sizes);
+    }
+
+    // Loads the current state in a new iframe that replaces the old one. A src change on an iframe
+    // that has loaded adds a session history entry; the first load of a new iframe does not.
+    function load() {
+      var fresh = doc.createElement('iframe');
+      var names = ['id', 'class', 'title'];
+      for (var k = 0; k < names.length; k++) {
+        var value = frame.getAttribute(names[k]);
+        if (value !== null) {
+          fresh.setAttribute(names[k], value);
+        }
+      }
+      var dims = Demo.sizeDimensions(state.size);
+      if (dims !== null) {
+        fresh.setAttribute('width', String(dims.width));
+        fresh.setAttribute('height', String(dims.height));
+      }
+      fresh.setAttribute('src', Demo.bannerUrl(state, sizes));
+      frame.parentNode.replaceChild(fresh, frame);
+      frame = fresh;
+    }
+
+    function replay() {
+      var result = 'reloaded';
+      try {
+        var win = frame.contentWindow;
+        if (win && win.Banner && typeof win.Banner.replay === 'function' && win.Banner.replay() === true) {
+          result = 'replayed';
+        }
+      } catch (e) {
+        result = 'reloaded';
+      }
+      if (result === 'reloaded') {
+        load();
+      }
+      setStatus('Replaying');
+      return result;
+    }
+
+    function setState(change) {
+      var merged = copyState();
+      if (change !== null && typeof change === 'object') {
+        for (var name in change) {
+          if (hasOwn.call(change, name)) {
+            merged[name] = change[name];
+          }
+        }
+      }
+      var next = Demo.normalise(merged, sizes);
+      var same = Demo.bannerUrl(next, sizes) === Demo.bannerUrl(state, sizes);
+      state = next;
+      if (same) {
+        replay();
+      } else {
+        load();
+        updatePressed();
+        hist.replaceState(null, '', loc.pathname + Demo.stateToSearch(state, sizes));
+        setStatus('Showing');
+      }
+      return copyState();
+    }
+
+    function addSwitchButton(container, label, change, isPressed) {
+      var b = doc.createElement('button');
+      b.setAttribute('type', 'button');
+      b.setAttribute('class', 'switch-button');
+      b.textContent = label;
+      b.addEventListener('click', function () {
+        setState(change);
+      });
+      container.appendChild(b);
+      pressedRules.push({ el: b, isPressed: isPressed });
+    }
+
+    var i2;
+    for (i2 = 0; i2 < Demo.LOCATIONS.length; i2++) {
+      (function (entry) {
+        addSwitchButton(els['location-switch'], entry.label, { location: entry.key, broken: false }, function () {
+          return !state.broken && state.location === entry.key;
+        });
+      })(Demo.LOCATIONS[i2]);
+    }
+    var shown = [];
+    if (Array.isArray(sizes)) {
+      for (i2 = 0; i2 < sizes.length; i2++) {
+        if (Demo.sizeDimensions(sizes[i2]) !== null && shown.indexOf(sizes[i2]) === -1) {
+          shown.push(sizes[i2]);
+        }
+      }
+    }
+    for (i2 = 0; i2 < shown.length; i2++) {
+      (function (size) {
+        addSwitchButton(els['size-switch'], size, { size: size }, function () {
+          return state.size === size;
+        });
+      })(shown[i2]);
+    }
+    els['replay-button'].addEventListener('click', function () {
+      replay();
+    });
+    updatePressed();
+    if (frame.getAttribute('src') !== Demo.bannerUrl(state, sizes)) {
+      load();
+    }
+    setStatus('Showing');
+    els['demo-controls'].hidden = false;
+
+    return {
+      getState: copyState,
+      setState: setState,
+      replay: replay,
+      getFrame: function () {
+        return frame;
+      }
+    };
+  };
+
+  // Starts the page: the only code that reads the browser globals, at call time.
+  Demo.start = function () {
+    var manifest = typeof DemoManifest === 'undefined' ? undefined : DemoManifest;
+    return Demo.createController({
+      document: document,
+      history: history,
+      location: location,
+      sizes: Demo.sizeNames(manifest)
+    });
+  };
 })();
+
+// Starts the page when this script is loaded in it (the page has #demo-controls).
+if (typeof document !== 'undefined' && document !== null && typeof document.getElementById === 'function' &&
+    document.getElementById('demo-controls') !== null) {
+  Demo.controller = Demo.start();
+}

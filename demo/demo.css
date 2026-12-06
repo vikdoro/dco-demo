@@ -56,3 +56,66 @@ body {
   border: 0;
   max-width: none;
 }
+
+[hidden] {
+  display: none !important;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: flex-end;
+  margin-bottom: 16px;
+}
+
+.switch {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.switch legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.switch-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.switch-button,
+.replay-button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.switch-button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--stage);
+  border-color: var(--ink);
+}
+
+.switch-button:focus-visible,
+.replay-button:focus-visible {
+  outline: 3px solid #2f6fde;
+  outline-offset: 2px;
+}
+
+.status {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}

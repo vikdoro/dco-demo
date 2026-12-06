@@ -12,6 +12,18 @@
     <p>One feed-driven HTML5 template, built to Google Studio conventions.</p>
   </header>
   <main class="page-main">
+    <section id="demo-controls" class="controls" aria-label="Banner options" hidden>
+      <fieldset class="switch">
+        <legend>Viewer location</legend>
+        <div id="location-switch" class="switch-buttons"></div>
+      </fieldset>
+      <fieldset class="switch">
+        <legend>Size</legend>
+        <div id="size-switch" class="switch-buttons"></div>
+      </fieldset>
+      <button type="button" id="replay-button" class="replay-button">Replay</button>
+      <p id="demo-status" class="status" role="status" aria-live="polite"></p>
+    </section>
     <section class="stage" aria-label="Banner preview">
       <iframe id="banner-frame" class="banner-frame" title="Vela Air banner preview" src="300x250/?row=en" width="300" height="250"></iframe>
     </section>
