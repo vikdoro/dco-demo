@@ -26,7 +26,7 @@
 //   Demo.start()                        the only code that reads the page globals (document, history,
 //                                       location, DemoManifest, setTimeout, clearTimeout, and, only when they are
 //                                       functions, getComputedStyle and addEventListener), at call time; creates
-//                                       the feed table, the problem list, the downloads and the fit, then the
+//                                       the feed table, the problem list, the downloads, the budget line and the fit, then the
 //                                       controller with onFrame: fit.apply(state.size), table.watch(frame) and
 //                                       problems.watch(frame, state); with addEventListener it re-fits on resize
 //                                       and orientationchange (no debounce)
@@ -58,7 +58,7 @@
 //                                       the lines; a newer watch drops an older one. watch(frame, state) also
 //                                       notes whether state.image is a non-default (simulated) image mode
 // Weights and downloads (feature 8), from the build manifest's bytes and zip entries:
-//   Demo.KB                             1000 bytes: the one KB the labels use, and milestone 4's 150 KB budget
+//   Demo.KB                             1000 bytes: the one KB the weight labels (and the budget line) use
 //   Demo.formatWeight(bytes)            '19.0 KB' (rounded up to one decimal) for a whole number of bytes, else '' (pure)
 //   Demo.sizeInfo(manifest)             new { size, bytes, label, href } per size of sizeNames, first entry wins; bytes
 //                                       is null and label '' without a valid weight (pure)
@@ -69,6 +69,11 @@
 //                                       else '' (pure)
 //   Demo.createDownloads(env)           env = { document, sizeInfo }; one a.download-link per size with a checked
 //                                       href in #download-links, shows #downloads; returns the number of links
+//   Demo.manifestBudget(manifest)       manifest.budget (written by build/build.js, the one place the limit lives)
+//                                       when it is a whole number from 1 to 2^53 - 1, else null (pure)
+//   Demo.showBudget(env)                env = { document, budget, sizeInfo }; shows 'Budget: 150.0 KB per zip.' in
+//                                       #size-budget when the budget is valid and at least one size has a weight
+//                                       label, else empties and hides it; false when shown no, or no #size-budget
 // The phone layout (feature 9): the banner iframe keeps its true size inside #banner-fit, which demo.css
 // scales with a transform from the custom properties --banner-width, --banner-height and --banner-scale:
 //   Demo.MIN_SCALE                      0.25, the smallest scale; below it the stage scrolls sideways
@@ -99,7 +104,7 @@ Demo.IMAGE_MODES = [ // the first entry is the default ("no change"); add a mode
   { key: 'fail', label: 'Failing image (simulated)' }
 ];
 
-Demo.KB = 1000; // bytes in one KB: the weight labels and milestone 4's 150 KB budget (150 * KB bytes) both use it
+Demo.KB = 1000; // bytes in one KB: the weight labels and the budget line both use it (the budget itself comes from the manifest)
 
 Demo.FEED_NAME = 'Vela_Air_Offers';
 Demo.FEED_FIELDS = [ // plan order; kind 'url' = Studio's { Url } object
@@ -255,6 +260,52 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
       });
     }
     return info;
+  };
+
+  // manifest.budget when manifest is an object and budget is a whole number from 1 to 2^53 - 1, else null.
+  Demo.manifestBudget = function (manifest) {
+    if (manifest === null || typeof manifest !== 'object') {
+      return null;
+    }
+    var budget = manifest.budget;
+    if (typeof budget !== 'number' || budget !== budget || budget < 1 || budget > 9007199254740991 || budget % 1 !== 0) {
+      return null;
+    }
+    return budget;
+  };
+
+  // True when sizeInfo is array-like with at least one object item whose label is a non-empty string.
+  function hasWeight(sizeInfo) {
+    if (sizeInfo === null || typeof sizeInfo !== 'object' || typeof sizeInfo.length !== 'number') {
+      return false;
+    }
+    for (var i = 0; i < sizeInfo.length; i++) {
+      var item = sizeInfo[i];
+      if (item !== null && typeof item === 'object' && typeof item.label === 'string' && item.label !== '') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Shows the budget line. env = { document, budget, sizeInfo }; reads only env. Returns false, touching
+  // nothing, when the page has no #size-budget. Otherwise it writes 'Budget: <formatWeight(budget)> per zip.'
+  // and shows the line when the budget is valid (the manifestBudget rule) and at least one size has a
+  // weight label; else it empties and hides the line. Returns whether the line is shown.
+  Demo.showBudget = function (env) {
+    var el = env.document.getElementById('size-budget');
+    if (el === null || el === undefined) {
+      return false;
+    }
+    var budget = Demo.manifestBudget({ budget: env.budget });
+    if (budget !== null && hasWeight(env.sizeInfo)) {
+      el.textContent = 'Budget: ' + Demo.formatWeight(budget) + ' per zip.';
+      el.hidden = false;
+      return true;
+    }
+    el.textContent = '';
+    el.hidden = true;
+    return false;
   };
 
   // A new valid state from anything: only own properties are read, extra keys are dropped, each
@@ -1144,6 +1195,7 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
     var table = Demo.createFeedTable(timerEnv);
     var problems = Demo.createProblemList(timerEnv);
     Demo.createDownloads({ document: document, sizeInfo: info });
+    Demo.showBudget({ document: document, budget: Demo.manifestBudget(manifest), sizeInfo: info });
     var fit = Demo.createFit({
       document: document,
       measure: function (el) {

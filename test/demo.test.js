@@ -4016,3 +4016,107 @@ test('reachability: the walk reports which check failed after the click', async 
     assert.throws(() => walkWith(sizes, true, silent), /: the state after the click /);
   });
 });
+
+// --- the weight budget on the page (milestone 4, feature 3) ---------------------------------
+// See docs/milestones/04-package-and-publish/03-weight-budget-check.md. The limit lives once, in
+// build/build.js (BUDGET_BYTES); the build writes it into manifest.js as DemoManifest.budget and the
+// page shows it from there, formatted with Demo.formatWeight. The dev manifest has no budget.
+
+test('Demo.manifestBudget: the manifest\'s budget when it is a whole number above 0, else null (pure)', () => {
+  const { Demo } = load();
+  assert.equal(typeof Demo.manifestBudget, 'function');
+  assert.equal(Demo.manifestBudget({ sizes: [], budget: 150000 }), 150000);
+  assert.equal(Demo.manifestBudget({ budget: 1 }), 1);
+  assert.equal(Demo.manifestBudget(manifestOf(SIZES)), null, 'the dev manifest has none');
+  assert.equal(Demo.manifestBudget(vm.runInNewContext('({ sizes: [], budget: 2000 })')), 2000, 'another realm\'s manifest');
+  for (const manifest of [undefined, null, 'x', 150000, [], {}, { budget: 0 }, { budget: -1 }, { budget: 1.5 }, { budget: '150000' },
+    { budget: NaN }, { budget: Infinity }, { budget: 2 ** 53 }, { budget: null }]) {
+    assert.equal(Demo.manifestBudget(manifest), null, String(JSON.stringify(manifest)));
+  }
+});
+
+test('demo/index.html: an empty, hidden #size-budget line right after #size-note; the page states no number itself', () => {
+  const html = read(HTML_FILE);
+  assert.match(html, /<p id="size-note" class="size-note" hidden>[^<]+<\/p>\s*<p id="size-budget" class="size-note" hidden><\/p>/);
+  assert.equal((html.match(/id="size-budget"/g) || []).length, 1);
+});
+
+function budgetLine(page) {
+  const el = page.doc.getElementById('size-budget');
+  assert.ok(el, 'the page has #size-budget');
+  return { hidden: el.hidden, text: el.textContent };
+}
+
+test('Demo.showBudget: "Budget: <formatWeight(budget)> per zip." shown when there is a budget and at least one weight', () => {
+  const { Demo } = load(); // a bare context: showBudget reads only its env
+  assert.equal(typeof Demo.showBudget, 'function');
+  const info = Demo.sizeInfo(manifestOf(BUILT_ENTRIES));
+  const page = fakePage();
+  assert.equal(Demo.showBudget({ document: page.doc, budget: 150000, sizeInfo: info }), true);
+  assert.deepEqual(budgetLine(page), { hidden: false, text: 'Budget: 150.0 KB per zip.' });
+  const other = fakePage();
+  assert.equal(Demo.showBudget({ document: other.doc, budget: 2000, sizeInfo: info }), true);
+  assert.deepEqual(budgetLine(other), { hidden: false, text: 'Budget: 2.0 KB per zip.' }, 'the number comes from the budget, not the page');
+  const odd = fakePage();
+  Demo.showBudget({ document: odd.doc, budget: 149951, sizeInfo: info });
+  assert.equal(budgetLine(odd).text, 'Budget: ' + Demo.formatWeight(149951) + ' per zip.');
+});
+
+test('Demo.showBudget: hidden and empty without a budget or without any weight label; never throws', () => {
+  const { Demo } = load();
+  const info = Demo.sizeInfo(manifestOf(BUILT_ENTRIES));
+  const devInfo = Demo.sizeInfo(manifestOf(SIZES));
+  const cases = [
+    { budget: null, sizeInfo: info },
+    { budget: undefined, sizeInfo: info },
+    { budget: 0, sizeInfo: info },
+    { budget: '150000', sizeInfo: info },
+    { budget: 1.5, sizeInfo: info },
+    { budget: 150000, sizeInfo: devInfo },
+    { budget: 150000, sizeInfo: [] },
+    { budget: 150000, sizeInfo: undefined },
+    { budget: 150000, sizeInfo: null },
+    { budget: 150000, sizeInfo: [null, 1, 'x', { size: '300x250', label: 42 }, { size: '300x250', label: '' }] },
+  ];
+  for (const env of cases) {
+    const page = fakePage();
+    const el = page.doc.getElementById('size-budget');
+    el.hidden = false;
+    el.textContent = 'stale';
+    assert.equal(Demo.showBudget({ document: page.doc, ...env }), false, JSON.stringify(env));
+    assert.deepEqual(budgetLine(page), { hidden: true, text: '' }, JSON.stringify(env));
+  }
+});
+
+test('Demo.showBudget: a page without #size-budget is left alone (returns false, no throw)', () => {
+  const { Demo } = load();
+  const page = fakePage();
+  const el = page.doc.getElementById('size-budget');
+  el.parentNode.removeChild(el);
+  assert.equal(Demo.showBudget({ document: page.doc, budget: 150000, sizeInfo: Demo.sizeInfo(manifestOf(BUILT_ENTRIES)) }), false);
+});
+
+test('Demo.start: the build manifest\'s budget is shown; another budget shows its own number; dev and missing manifests show none', () => {
+  const { manifestSource } = require(path.join(ROOT, 'build', 'build.js'));
+  assert.deepEqual(budgetLine(startPage(manifestSource(BUILT_ENTRIES, 150000))), { hidden: false, text: 'Budget: 150.0 KB per zip.' });
+  assert.deepEqual(budgetLine(startPage(manifestSource(BUILT_ENTRIES, 2000))), { hidden: false, text: 'Budget: 2.0 KB per zip.' });
+  assert.deepEqual(budgetLine(startPage(manifestSource(BUILT_ENTRIES))), { hidden: true, text: '' }, 'no budget in the manifest');
+  assert.deepEqual(budgetLine(startPage(manifestSource(SIZES, 150000))), { hidden: true, text: '' }, 'no weights');
+  assert.deepEqual(budgetLine(startPage(manifestSource(SIZES))), { hidden: true, text: '' }, 'the dev manifest');
+  assert.deepEqual(budgetLine(startPage(null)), { hidden: true, text: '' }, 'no manifest');
+});
+
+test('real build: the page shows the build\'s own BUDGET_BYTES from dist/manifest.js', () => {
+  const os = require('node:os');
+  const { build, BUDGET_BYTES } = require(path.join(ROOT, 'build', 'build.js'));
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dco-demo-budget-'));
+  try {
+    build({ root: ROOT, outDir });
+    const page = startPage(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8'));
+    assert.equal(page.context.DemoManifest.budget, BUDGET_BYTES);
+    assert.deepEqual(budgetLine(page), { hidden: false, text: 'Budget: ' + page.context.Demo.formatWeight(BUDGET_BYTES) + ' per zip.' });
+    assert.equal(budgetLine(page).text, 'Budget: 150.0 KB per zip.');
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});

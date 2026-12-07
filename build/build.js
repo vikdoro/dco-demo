@@ -7,10 +7,16 @@
 // with a generated manifest.js listing the sizes built (the demo page's size list).
 // Each built folder is also zipped, deterministically, into <outDir>/zips/<size>.zip (build/zip.js);
 // the zip's byte size is the size's weight, recorded in manifest.js and printed by the CLI.
+// The weight budget (BUDGET_BYTES, the one place the limit is written) is checked by main(), the CLI's
+// body: it prints a table of each size's weight and fails when a zip is over. The same number goes into
+// manifest.js as "budget", which the demo page shows. build() itself never checks the budget.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { zipDir } = require('./zip.js');
+
+// The weight budget per size's zip: 150 KB of 1000 bytes. Google-hosted libraries are not in the zip.
+const BUDGET_BYTES = 150000;
 
 function isDirectory(dir) {
   try {
@@ -105,8 +111,9 @@ function buildZip(options) {
 }
 
 // The text of manifest.js: a classic script defining DemoManifest, one entry per size.
-// An item is a size name or { size, bytes?, zip? }; only those keys are written.
-function manifestSource(sizes) {
+// An item is a size name or { size, bytes?, zip? }; only those keys are written. A budget (not
+// validated here) is written after the sizes; without one the manifest has no budget key.
+function manifestSource(sizes, budget) {
   const entries = sizes.map((item) => {
     if (typeof item === 'string') {
       return { size: item };
@@ -120,14 +127,18 @@ function manifestSource(sizes) {
     }
     return entry;
   });
+  const manifest = { sizes: entries };
+  if (budget !== undefined) {
+    manifest.budget = budget;
+  }
   return '// Written by build/build.js: the sizes built into this folder.\n' +
-    'var DemoManifest = ' + JSON.stringify({ sizes: entries }, null, 2) + ';\n';
+    'var DemoManifest = ' + JSON.stringify(manifest, null, 2) + ';\n';
 }
 
 // Copies the flat <root>/demo/ folder to <outDir> and writes <outDir>/manifest.js.
-// Everything is checked before anything is written.
+// Everything is checked before anything is written. options.budget goes into manifest.js.
 function buildDemo(options) {
-  const { root, sizes } = options;
+  const { root, sizes, budget } = options;
   const outDir = options.outDir || path.join(root, 'dist');
   const demoDir = path.join(root, 'demo');
   const dir = path.resolve(outDir);
@@ -153,7 +164,7 @@ function buildDemo(options) {
   for (const name of names) {
     fs.copyFileSync(path.join(demoDir, name), path.join(dir, name));
   }
-  fs.writeFileSync(path.join(dir, 'manifest.js'), manifestSource(sizes));
+  fs.writeFileSync(path.join(dir, 'manifest.js'), manifestSource(sizes, budget));
   return { dir, files: names.concat('manifest.js').sort() };
 }
 
@@ -161,6 +172,7 @@ function build(options) {
   const root = options.root;
   const outDir = options.outDir || path.join(root, 'dist');
   const sizes = options.sizes || listSizes(root);
+  const budget = options.budget === undefined ? BUDGET_BYTES : options.budget;
   if (sizes.includes('zips')) {
     throw new Error('Size name "zips" is reserved for ' + path.join(outDir, 'zips') + '/');
   }
@@ -177,26 +189,86 @@ function build(options) {
       root,
       outDir,
       sizes: results.map((r) => ({ size: r.size, bytes: r.bytes, zip: 'zips/' + r.size + '.zip' })),
+      budget,
     });
   }
   return results;
 }
 
-module.exports = { listSizes, sizeFiles, buildSize, buildZip, buildDemo, manifestSource, build };
+// A limit must be a whole number from 1 to 2^53 - 1.
+function checkLimit(limit) {
+  if (!Number.isSafeInteger(limit) || limit < 1) {
+    throw new TypeError('The weight limit must be a whole number of bytes above 0, got ' + String(limit));
+  }
+}
+
+// The results whose weight is over the limit, as new { size, bytes, over } items in the results' order.
+// Exactly the limit passes. A result without a usable byte count is an error, never a silent pass.
+function overBudget(results, limit = BUDGET_BYTES) {
+  checkLimit(limit);
+  const over = [];
+  for (const result of results) {
+    if (!Number.isSafeInteger(result.bytes) || result.bytes < 0) {
+      throw new Error('Size "' + result.size + '" has no usable zip weight: ' + String(result.bytes));
+    }
+    if (result.bytes > limit) {
+      over.push({ size: result.size, bytes: result.bytes, over: result.bytes - limit });
+    }
+  }
+  return over;
+}
+
+// Lines of the weight table: a header, then one row per result. The size is left-aligned, the bytes
+// right-aligned, two spaces between; no trailing spaces.
+function weightTable(results) {
+  const sizeWidth = Math.max(4, ...results.map((r) => r.size.length));
+  const bytesWidth = Math.max(5, ...results.map((r) => String(r.bytes).length));
+  const row = (size, bytes) => size.padEnd(sizeWidth) + '  ' + bytes.padStart(bytesWidth);
+  return [row('size', 'bytes'), ...results.map((r) => row(r.size, String(r.bytes)))];
+}
+
+// The CLI's body: builds, prints the weight table and checks the budget. Returns the exit code, 0 or 1.
+// Every option is optional: root, outDir, cwd, limit, build (default: build above), log and error
+// (one line each, no newline).
+function main(options = {}) {
+  const root = options.root || path.join(__dirname, '..');
+  const outDir = options.outDir || path.join(root, 'dist');
+  const cwd = options.cwd || process.cwd();
+  const limit = options.limit === undefined ? BUDGET_BYTES : options.limit;
+  const run = options.build || build;
+  const log = options.log || console.log;
+  const error = options.error || console.error;
+
+  let results;
+  let over;
+  try {
+    checkLimit(limit);
+    results = run({ root, outDir, budget: limit });
+    over = overBudget(results, limit);
+  } catch (err) {
+    error(err.message);
+    return 1;
+  }
+
+  const relative = path.relative(cwd, outDir);
+  const inside = relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+  log('Built into ' + (inside ? relative : path.resolve(outDir)));
+  for (const line of weightTable(results)) {
+    log(line);
+  }
+  if (over.length === 0) {
+    log('All within the ' + limit + '-byte budget.');
+    return 0;
+  }
+  for (const item of over) {
+    error('Over budget: ' + item.size + ' is ' + item.bytes + ' bytes, ' + item.over + (item.over === 1 ? ' byte' : ' bytes') +
+      ' over the ' + limit + '-byte budget.');
+  }
+  return 1;
+}
+
+module.exports = { listSizes, sizeFiles, buildSize, buildZip, buildDemo, manifestSource, build, BUDGET_BYTES, overBudget, weightTable, main };
 
 if (require.main === module) {
-  try {
-    const root = path.join(__dirname, '..');
-    const outDir = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, 'dist');
-    for (const result of build({ root, outDir })) {
-      const relative = path.relative(process.cwd(), result.dir);
-      const shown = relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative) ? relative : result.dir;
-      const zipRelative = path.relative(process.cwd(), result.zip);
-      const zipShown = zipRelative !== '' && !zipRelative.startsWith('..') && !path.isAbsolute(zipRelative) ? zipRelative : result.zip;
-      console.log(shown + ': ' + result.files.length + ' files, ' + zipShown + ': ' + result.bytes + ' bytes');
-    }
-  } catch (err) {
-    console.error(err.message);
-    process.exit(1);
-  }
+  process.exitCode = main({ outDir: process.argv[2] ? path.resolve(process.argv[2]) : undefined });
 }

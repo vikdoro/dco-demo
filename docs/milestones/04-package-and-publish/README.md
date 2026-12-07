@@ -39,7 +39,7 @@ Done when:
 Depends on: none.
 
 ## 3. Weight budget check
-Status: todo
+Status: done
 
 The build reads each zip's size, prints a table of size and bytes, and exits non-zero when any size is over 150 000 bytes.
 

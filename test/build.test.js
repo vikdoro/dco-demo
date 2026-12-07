@@ -408,17 +408,16 @@ test('real build: a broken reference in the built folder is caught', () => {
 });
 
 // Milestone 3 feature 7: each line also names the size's zip and its exact weight in bytes.
+// Milestone 4 feature 3 changed the output to a table of size and bytes (see test/budget.test.js);
+// here each size has one "<size>  <bytes>" row.
 test('CLI: node build/build.js <outDir> builds every size there and exits 0', () => {
   const outDir = tmpDir('dco-cli-');
   const run = spawnSync(process.execPath, [BUILD_FILE, outDir], { cwd: ROOT, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   const lines = run.stdout.trim().split('\n');
-  assert.equal(lines.length, SIZES.length, 'one line per size');
   for (const SIZE of SIZES) {
-    const count = load().sizeFiles(ROOT, SIZE).size;
     const bytes = fs.statSync(path.join(outDir, 'zips', SIZE + '.zip')).size;
-    const tail = SIZE + ': ' + count + ' files, ' + path.join(outDir, 'zips', SIZE + '.zip') + ': ' + bytes + ' bytes';
-    assert.ok(lines.some((l) => l.endsWith(tail)), `a "${tail}" line`);
+    assert.equal(lines.filter((l) => new RegExp('^' + SIZE + ' +' + bytes + '$').test(l)).length, 1, `one "${SIZE}  ${bytes}" row`);
     assert.ok(fs.statSync(path.join(outDir, SIZE, 'index.html')).isFile());
     assert.deepEqual(walk(path.join(outDir, SIZE)), [...load().sizeFiles(ROOT, SIZE).keys()]);
   }
@@ -553,14 +552,14 @@ test('build: with a demo/ folder, the demo sits at the root of outDir next to th
   assert.deepEqual(rootFiles(outDir), DEMO_ROOT_FILES);
   // Milestone 3 feature 7: zips/ sits next to the size folders and each entry carries its weight.
   assert.deepEqual(rootDirs(outDir), ['a', 'b', 'zips']);
-  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [zipEntryOf(outDir, 'a'), zipEntryOf(outDir, 'b')] });
+  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [zipEntryOf(outDir, 'a'), zipEntryOf(outDir, 'b')], budget: 150000 }); // + budget: M4 feature 3
 });
 
 test('build: the manifest lists exactly the sizes built', () => {
   const root = demoFixtureRoot();
   const outDir = tmpDir('dco-demo-out-');
   load().build({ root, outDir, sizes: ['b'] });
-  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [zipEntryOf(outDir, 'b')] });
+  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [zipEntryOf(outDir, 'b')], budget: 150000 }); // + budget: M4 feature 3
 });
 
 test('build: without a demo/ folder nothing is written at the root of outDir', () => {
@@ -588,7 +587,7 @@ test('real build: dist/ root holds exactly the demo files and manifest.js next t
   for (const name of DEMO_FILES) {
     assert.deepEqual(fs.readFileSync(path.join(outDir, name)), fs.readFileSync(path.join(ROOT, 'demo', name)), `${name} is demo/${name}`);
   }
-  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [...SIZES].sort().map((size) => zipEntryOf(outDir, size)) });
+  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [...SIZES].sort().map((size) => zipEntryOf(outDir, size)), budget: 150000 }); // + budget: M4 feature 3
 });
 
 test('real build: nothing from src/ or dev/ is mixed into the demo files', () => {
@@ -779,7 +778,7 @@ test('build: zips/ is rebuilt from scratch (stale zips go); nothing else in outD
   assert.deepEqual(walk(path.join(outDir, 'zips')), ['b.zip'], 'only the zips of the sizes built');
   assert.equal(fs.readFileSync(path.join(outDir, 'keep.txt'), 'utf8'), 'not the build\'s');
   assert.equal(fs.readFileSync(path.join(outDir, 'old-size', 'index.html'), 'utf8'), 'not the build\'s');
-  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [zipEntryOf(outDir, 'b')] });
+  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [zipEntryOf(outDir, 'b')], budget: 150000 }); // + budget: M4 feature 3
 });
 
 test('build: zips are written without a demo/ folder too (no manifest then)', () => {
@@ -856,15 +855,14 @@ test('real build: standard unzip tests each zip and extracts it to the built fol
   }
 });
 
+// Milestone 4 feature 3: the weights are now the rows of a "size  bytes" table.
 test('CLI: the printed weights are the zip sizes on disk (what ls -l shows)', () => {
   const outDir = tmpDir('dco-cli-');
   const run = spawnSync(process.execPath, [BUILD_FILE, outDir], { cwd: ROOT, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
-  const lines = run.stdout.trim().split('\n');
-  for (const line of lines) {
-    const m = /^(.+): (\d+) files, (.+\.zip): (\d+) bytes$/.exec(line);
-    assert.ok(m, `"${line}" has the form "<dir>: <n> files, <zip>: <bytes> bytes"`);
-    assert.equal(Number(m[4]), fs.statSync(m[3]).size, `${m[3]}: printed bytes = file size`);
+  const rows = run.stdout.trim().split('\n').map((l) => /^(\d+x\d+) +(\d+)$/.exec(l)).filter(Boolean);
+  for (const m of rows) {
+    assert.equal(Number(m[2]), fs.statSync(path.join(outDir, 'zips', m[1] + '.zip')).size, `${m[1]}: printed bytes = file size`);
   }
-  assert.deepEqual(lines.map((l) => path.basename(/, (.+\.zip):/.exec(l)[1])), [...SIZES].sort().map((s) => s + '.zip'));
+  assert.deepEqual(rows.map((m) => m[1]), [...SIZES].sort());
 });
