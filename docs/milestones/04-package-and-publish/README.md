@@ -4,14 +4,14 @@ Weight budget, spec requirements, backup images, README and a live link. See [pl
 
 **Milestone done when:** the public link works in a private window, the build passes its weight check, and the README states the test coverage honestly.
 
-**Cut line (from the plan):** drop the validator run (feature 8) first, then the backup images for all but 300x250 (feature 5). Publishing (features 6 and 9) is never cut.
+**Cut line (from the plan):** drop the validator run (feature 8) first, then the backup images for all but 300x250 (feature 6). Publishing (features 7 and 10) is never cut.
 
 Notes for every feature:
 - Milestone 3 already writes the zips and `dist/manifest.js`. This milestone adds the budget failure on top; it does not rebuild the zip step.
 - A KB is 1000 bytes everywhere (the demo page shows `19.0 KB`). The budget is 150 KB, so 150 000 bytes. The build and the page must use the same constant.
 - The failing-image option adds about 0.6 KB compressed to every zip. The README says so.
 - Wrangler's `not_found_handling` stays at its default. Missing files must return 404, or the demo's failing-image option stops failing.
-- I never run `wrangler deploy` or push. Feature 9 is by hand, by the user.
+- I never run `wrangler deploy` or push. Feature 10 is by hand, by the user.
 - By-eye checks keep the headless-Chrome recipe: one tab at a time, about 13 s per banner.
 
 ## 1. Phone layout: banner first
@@ -87,13 +87,13 @@ Done when:
 Depends on: 5.
 
 ## 7. Wrangler config and one-command publish
-Status: todo
+Status: done
 
-A `wrangler.jsonc` points static assets at `dist/` with no Worker script, and `npm run publish` runs the build (with its budget check) and then `wrangler deploy`. Nothing is deployed in this feature.
+A `wrangler.jsonc` points static assets at `dist/` with no Worker script, and `npm run deploy` runs the build (with its budget check) and then `wrangler deploy` (`npm run deploy -- --dry-run` checks without uploading). The script is `deploy`, not `publish`, so it is never confused with npm's built-in `npm publish`. Nothing is deployed in this feature.
 
 Done when:
 - A test confirms the config names `dist/`, has no `main`, and does not set `not_found_handling` to `single-page-application`.
-- A test confirms the publish script runs the build first and stops if it fails, using a fake runner.
+- A test confirms the deploy script runs the build first and stops if it fails, using a fake runner.
 - Wrangler is a dev tool run with `npx`, not added to `dependencies`.
 
 Depends on: 3.

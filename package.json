@@ -6,7 +6,8 @@
     "test": "node --test",
     "dev": "node build/serve.js",
     "build": "node build/build.js",
-    "backup": "node dev/render-backup.js"
+    "backup": "node dev/render-backup.js",
+    "deploy": "node build/deploy.js"
   },
   "engines": {
     "node": ">=20"

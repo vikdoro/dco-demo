@@ -18,6 +18,11 @@
 // removes the staging folder and leaves outDir as it was. Only a clean build is moved into outDir,
 // the old size folders and zips/ replaced. A failing rename in that last step is not rolled back.
 // A build with no sizes fails: an empty build is never a pass.
+// Before it creates its own staging folder, build() removes every stale .build-* entry (folder, file or
+// symlink; a symlink is removed, not followed) directly inside outDir, left by a crashed or killed build.
+// That happens whether the build then passes or fails, so "leaves outDir as it was" reads "...minus stale
+// .build-* entries". Other dot-names are not touched. Two builds into the same outDir at once are not
+// supported: each would remove the other's staging folder.
 // If <root>/backup/ exists, every size built needs its static backup image backup/<size>.png there: checked by
 // build/backup.js (a PNG of the size's dimensions, at most 40 KB; a symlink or folder is refused) and copied
 // byte for byte to <outDir>/backup/<size>.png, next to zips/ and never inside a zip. A missing or bad image
@@ -228,6 +233,11 @@ function build(options) {
   // Staging is inside outDir so the final move is a same-device rename.
   const existed = fs.existsSync(outDir);
   fs.mkdirSync(outDir, { recursive: true });
+  for (const name of fs.readdirSync(outDir)) {
+    if (name.startsWith('.build-')) {
+      fs.rmSync(path.join(outDir, name), { recursive: true, force: true });
+    }
+  }
   const staging = fs.mkdtempSync(path.join(outDir, '.build-'));
   try {
     const problems = [];

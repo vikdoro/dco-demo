@@ -1,0 +1,11 @@
+// Cloudflare static-assets Worker for the demo: uploads dist/ (written by npm run build).
+// Deploy with `npm run deploy` (`npm run deploy -- --dry-run` checks without uploading).
+// No "main": there is no Worker script. Leave assets.not_found_handling unset (default "none"):
+// missing files must return 404 or the demo's failing-image option stops failing.
+{
+  "name": "dco-demo",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist"
+  }
+}
