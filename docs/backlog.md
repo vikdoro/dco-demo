@@ -10,3 +10,6 @@ Ideas that came up while planning, parked for a later milestone.
 - **Demo page automation** (later). A headless-browser script that loads every combination and fails on any problem would replace the by-hand runs; out of scope for the demo.
 - **Slow image simulation** (later). Milestone 3 feature 6 dropped it: an unroutable address (TEST-NET-1) hangs only on some networks, and a service worker that delays one URL is too much for a 3 s delay. If it comes back, it's one entry in `Banner.SIMULATED_IMAGES` and one in `Demo.IMAGE_MODES`.
 - **Wrangler 404s** (milestone 4). The demo's failing-image option relies on a missing asset returning 404. Leave `not_found_handling` at its default; never `single-page-application`.
+- **Buttons 36 px tall between 600 and 900 px; 728x90 text tiny on phones** (later, optional). Found in milestone 3's checks; not blocking.
+- **Hostile-getter and `__proto__` edge cases** (later). `demo/demo.js` `rowTable` and `src/shared/row.js` mishandle them; the feed is our own mock.
+- **Feed note repeats the header sentence** (later, copy). `demo/index.html:51`.
