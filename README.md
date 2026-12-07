@@ -70,6 +70,7 @@ Dev-only combination check: `http://localhost:8080/dev/check.html`. It runs all 
 - The demo page controller, with fakes instead of a browser, and a walk that checks every control is reachable after each click.
 - Layout and animation were checked by eye in headless Chrome, one tab at a time, on the built site.
 - `dev/check.html` checks all 12 size and row combinations for overflow and problems.
+- Live check, 2026-12-07: `npm run live-check` against <https://dco-demo.mydoremi.workers.dev> loaded 13 pages and 6 downloads in headless Chrome with the real Enabler: 0 problems.
 
 ## What was not tested
 
@@ -77,7 +78,6 @@ Dev-only combination check: `http://localhost:8080/dev/check.html`. It runs all 
 - Google's HTML5 validator. The record is [docs/validator.md](docs/validator.md), and it is empty for now.
 - Browsers other than headless Chrome: Firefox, Safari, Edge, and the phone browsers. See the check list below.
 - Real devices.
-- The live site, because it is not deployed yet.
 
 ## Cross-browser check list
 
