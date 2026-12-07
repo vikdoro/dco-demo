@@ -2,7 +2,7 @@
 
 A feed-driven HTML5 banner for a fictional airline, Vela Air, built the way Google Studio dynamic banners are built. One shared script and stylesheet render three sizes (300x250, 300x600, 728x90) and three markets (London, Berlin, Budapest). A demo page lets you switch between them.
 
-Live demo: not deployed yet.
+Live demo: [https://dco-demo.mydoremi.workers.dev](https://dco-demo.mydoremi.workers.dev)
 
 The plan is in [docs/plan.md](docs/plan.md). This file maps it to the code, says how to run it, and says what was and was not tested.
 
