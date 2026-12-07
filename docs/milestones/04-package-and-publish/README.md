@@ -27,7 +27,7 @@ Done when:
 Depends on: none.
 
 ## 2. Reachability check at every click
-Status: todo
+Status: done
 
 The reachability tests check every control after each click, not only the final state, so a city click that no longer clears the broken row, or Replay changing state, fails a test.
 

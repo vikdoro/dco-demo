@@ -48,6 +48,8 @@ The test (already written, in `test/demo.test.js`, section "reachability (milest
 
 All four tests **pass on the current code**: this is a characterisation test of features 3–9. With a mutation (a city click also resetting the image to `none`) two of them fail, so the oracle is not vacuous.
 
+Correction (2026-12-07, milestone 4 feature 2): that mutation fails two *other* tests in `test/demo.test.js` (the controller tests on the image option); all four reachability tests pass on it.
+
 ## Design
 
 - **Where:** appended to `test/demo.test.js`, not a new file, because it reuses that file's fake page (`fakePage`, `start`, `buttons`, `button`, `pressedMap`, `status`, `assertFrame`, `allStates`, `wellEncoded`, `plain`). Pulling those into a shared module would mean editing the existing tests for no gain. New helpers: `withRealBuild`, `clickTargets`, `clickTarget`, `pageAfter`, `stateKey`, `reachableStates`, `nonDefaults`, `httpGet`, `listening`, `staticDistServer`, `relativeAssets`.

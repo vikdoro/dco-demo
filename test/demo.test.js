@@ -25,9 +25,10 @@ function code() {
 
 // Runs demo.js as a classic script in a bare context: no window, document or location,
 // so any read of a page global at load time throws a ReferenceError.
-function load(globals = {}) {
+// source: demo.js's text by default; the reachability mutants pass a changed copy.
+function load(globals = {}, source = read(SCRIPT_FILE)) {
   const context = vm.createContext({ ...globals });
-  vm.runInContext(read(SCRIPT_FILE), context, { filename: SCRIPT_FILE });
+  vm.runInContext(source, context, { filename: SCRIPT_FILE });
   return context;
 }
 
@@ -726,6 +727,9 @@ class FakeFrame extends FakeElement {
       doc.history.length += 1; // a navigation of a frame that already shows a page: a new joint history entry
     }
     this.loaded = true;
+    if (doc.readyBanners) {
+      this.win = bannerWindow(true); // each load is a new document: a fresh same-origin banner, ready to replay
+    }
     doc.loads.push(this.getAttribute('src'));
   }
   get src() {
@@ -770,8 +774,9 @@ function fakeHistory(location) {
   return history;
 }
 
-// The real demo/index.html <body>, parsed into fake nodes.
-function fakePage(url = PAGE_URL) {
+// The real demo/index.html <body>, parsed into fake nodes. options.ready: every banner the page loads
+// is a same-origin window whose Banner.replay() returns true (bannerWindow), as once a real banner has run.
+function fakePage(url = PAGE_URL, options = {}) {
   const location = fakeLocation(url);
   const history = fakeHistory(location);
   const doc = {
@@ -803,6 +808,7 @@ function fakePage(url = PAGE_URL) {
       return walkTree(doc.body);
     },
   };
+  doc.readyBanners = options.ready === true;
   doc.body = new FakeElement(doc, 'body');
   const html = read(HTML_FILE);
   const body = html.slice(html.indexOf('>', html.indexOf('<body')) + 1, html.indexOf('</body>'));
@@ -890,8 +896,8 @@ function loadTrappedWithHistory() {
 }
 
 function start(search = '', options = {}) {
-  const context = options.trapped ? loadTrappedWithHistory() : load();
-  const page = fakePage(options.url || PAGE_URL + search);
+  const context = options.trapped ? loadTrappedWithHistory() : load({}, options.source);
+  const page = fakePage(options.url || PAGE_URL + search, { ready: options.ready });
   const sizes = options.sizes || SIZES;
   const controller = context.Demo.createController({ document: page.doc, history: page.history, location: page.location, sizes });
   return { Demo: context.Demo, controller, sizes, ...page };
@@ -3669,29 +3675,17 @@ function stateKey(s) {
   return JSON.stringify([s.location, s.size, s.broken, s.image]);
 }
 
-// Breadth-first search from the landing state over real clicks on a real controller.
-// Returns Map(stateKey -> { state, path }) with path a shortest list of [id, label] clicks.
+// The every-click walk (milestone 4, feature 2), in test/reachability-walk.js. Required when first used,
+// so that until it exists only the reachability tests fail, not the whole file.
+function walker() {
+  return require('./reachability-walk.js');
+}
+
+// Breadth-first search from the landing state over real clicks on a real controller, checking the page
+// after every click of every control from every state. Returns Map(stateKey -> { state, path }) with path
+// a shortest list of [id, label] clicks.
 function reachableStates(sizes) {
-  const landing = pageAfter([], sizes);
-  const first = plain(landing.controller.getState());
-  const found = new Map([[stateKey(first), { state: first, path: [] }]]);
-  let frontier = [[]];
-  while (frontier.length > 0) {
-    const next = [];
-    for (const path of frontier) {
-      for (const target of clickTargets(pageAfter(path, sizes))) {
-        const page = pageAfter(path, sizes);
-        clickTarget(page, target);
-        const s = plain(page.controller.getState());
-        if (!found.has(stateKey(s))) {
-          found.set(stateKey(s), { state: s, path: path.concat([target]) });
-          next.push(path.concat([target]));
-        }
-      }
-    }
-    frontier = next;
-  }
-  return found;
+  return walker().walkEveryClick({ open: (search) => start(search, { sizes }), sizes }).states;
 }
 
 function nonDefaults(s, Demo) {
@@ -3906,5 +3900,119 @@ test('reachability: every state\'s page address and banner, with its files, load
         assert.equal(checkedSizes.size, sizes.length);
       });
     }
+  });
+});
+
+// --- reachability at every click (milestone 4, feature 2) --------------------------------------
+// The walk clicks every control from every state and checks the page after each click, not only the
+// state at the end of a shortest path. The mutants below are bugs the shortest-path check let through:
+// each one is demo.js with one exact change, and the walk must fail on it.
+
+const CONTROLS_PER_STATE = 3 + 1 + 2 + 3 + 1; // cities, Broken row, image modes, sizes, Replay
+
+// demo.js with find replaced by replace; find must occur exactly once, so a mutant can't go stale silently.
+function mutantSource(find, replace) {
+  const source = read(SCRIPT_FILE);
+  assert.equal(source.split(find).length, 2, `the mutant's text occurs exactly once in demo.js: ${find}`);
+  return source.replace(find, () => replace);
+}
+
+const REPLAY_HANDLER = "    els['replay-button'].addEventListener('click', function () {\n      replay();\n    });";
+
+const MUTANTS = [
+  {
+    name: 'a city click no longer clears the broken row',
+    find: '{ location: entry.key, broken: false }',
+    replace: '{ location: entry.key }',
+    caughtBy: [false, true],
+    message: /^from \["london","300x250",true,"none"\], click "(London|Berlin|Budapest)": /,
+  },
+  {
+    name: 'Replay resets the image option (through setState: address, buttons and status agree)',
+    find: REPLAY_HANDLER,
+    replace: "    els['replay-button'].addEventListener('click', function () {\n      setState({ image: Demo.IMAGE_MODES[0].key });\n    });",
+    caughtBy: [false, true],
+    message: /^from \[[^\]]*,"fail"\], click "Replay": /,
+  },
+  {
+    name: 'Replay silently turns the broken row off (address, buttons and status left behind)',
+    find: REPLAY_HANDLER,
+    replace: "    els['replay-button'].addEventListener('click', function () {\n      replay();\n      state = Demo.normalise({ location: state.location, size: state.size, broken: false, image: state.image }, sizes);\n    });",
+    caughtBy: [false, true],
+    message: /^from \[[^\]]*,true,[^\]]*\], click "Replay": /,
+  },
+  {
+    name: 'a replay in place (ready banner) resets the image option',
+    find: "          result = 'replayed';",
+    replace: "          result = 'replayed';\n          state.image = Demo.IMAGE_MODES[0].key;",
+    caughtBy: [true], // with no banner window every replay reloads, so this branch never runs
+    message: /^from \[[^\]]*,"fail"\], click "[^"]+": /,
+  },
+  {
+    name: 'a city click also resets the image option (feature 10\'s own mutant)',
+    find: '{ location: entry.key, broken: false }',
+    replace: "{ location: entry.key, broken: false, image: 'none' }",
+    caughtBy: [false, true],
+    message: /^from \[[^\]]*,"fail"\], click "(London|Berlin|Budapest)": /,
+  },
+];
+
+function walkWith(sizes, ready, source) {
+  return walker().walkEveryClick({ open: (search) => start(search, { sizes, ready, source }), sizes, ready });
+}
+
+test('reachability: every control is clicked from every state and the page is checked after each click', async () => {
+  await withRealBuild(async (outDir, sizes) => {
+    const { Demo } = load();
+    const byMode = {};
+    for (const ready of [false, true]) {
+      const result = walkWith(sizes, ready);
+      assert.ok(result.states instanceof Map, 'states is a Map');
+      assert.equal(result.states.size, 36, `ready: ${ready}: all 36 states`);
+      for (const s of allStates(Demo, sizes)) {
+        assert.ok(result.states.has(stateKey(s)), `ready: ${ready}: ${JSON.stringify(s)} is reached`);
+      }
+      assert.equal(result.clicks, 36 * CONTROLS_PER_STATE, `ready: ${ready}: every control once from every state`);
+      for (const [key, { state: s, path }] of result.states) {
+        assert.equal(key, stateKey(s));
+        assert.equal(path.length, nonDefaults(s, Demo), `ready: ${ready}: ${key} at its shortest path`);
+        for (const step of path) {
+          assert.ok(Array.isArray(step) && step.length === 2, 'a step is [id, label]');
+        }
+      }
+      byMode[ready] = [...result.states].map(([key, { path }]) => [key, plain(path)]);
+    }
+    assert.deepEqual(byMode[true], byMode[false], 'the same states and paths whether Replay reloads or replays in place');
+  });
+});
+
+test('reachability: the walk fails on each mutant the shortest-path check let through, naming the state and the click', async () => {
+  await withRealBuild(async (outDir, sizes) => {
+    for (const mutant of MUTANTS) {
+      const source = mutantSource(mutant.find, mutant.replace);
+      for (const ready of [false, true]) {
+        const label = `${mutant.name} (ready: ${ready})`;
+        if (mutant.caughtBy.includes(ready)) {
+          assert.throws(() => walkWith(sizes, ready, source), (err) => {
+            assert.equal(err.code, 'ERR_ASSERTION', `${label}: an AssertionError, not a crash: ${err.stack}`);
+            assert.match(err.message, mutant.message, label);
+            return true;
+          }, label);
+        } else {
+          assert.doesNotThrow(() => walkWith(sizes, ready, source), label);
+        }
+      }
+    }
+  });
+});
+
+test('reachability: the walk reports which check failed after the click', async () => {
+  await withRealBuild(async (outDir, sizes) => {
+    // A city click that keeps the broken row: the state after the click is not the one the button means.
+    const keepsBroken = mutantSource(MUTANTS[0].find, MUTANTS[0].replace);
+    assert.throws(() => walkWith(sizes, false, keepsBroken), /: the state after the click /);
+    // Replay that drops the broken row behind the page's back: the state changed although Replay never may.
+    const silent = mutantSource(MUTANTS[2].find, MUTANTS[2].replace);
+    assert.throws(() => walkWith(sizes, true, silent), /: the state after the click /);
   });
 });
