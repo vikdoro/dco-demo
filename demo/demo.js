@@ -60,15 +60,19 @@
 // Weights and downloads (feature 8), from the build manifest's bytes and zip entries:
 //   Demo.KB                             1000 bytes: the one KB the weight labels (and the budget line) use
 //   Demo.formatWeight(bytes)            '19.0 KB' (rounded up to one decimal) for a whole number of bytes, else '' (pure)
-//   Demo.sizeInfo(manifest)             new { size, bytes, label, href } per size of sizeNames, first entry wins; bytes
-//                                       is null and label '' without a valid weight (pure)
+//   Demo.sizeInfo(manifest)             new { size, bytes, label, href, backup } per size of sizeNames, first entry
+//                                       wins; bytes is null and label '' without a valid weight, href and backup are
+//                                       '' without a valid zip or image path (pure)
 //   env.sizeInfo (createController)     optional sizeInfo array: a size with a label gets a span.size-weight after
 //                                       its button (button aria-describedby points at it and #size-note); the
 //                                       #size-note line is shown only when at least one weight is
 //   Demo.zipHref(entry)                 entry.zip only when it is exactly 'zips/<size>.zip' of the entry's own size,
 //                                       else '' (pure)
+//   Demo.backupHref(entry)              entry.backup only when it is exactly 'backup/<size>.png' of the entry's own
+//                                       size (the static backup image, feature 6), else '' (pure)
 //   Demo.createDownloads(env)           env = { document, sizeInfo }; one a.download-link per size with a checked
-//                                       href in #download-links, shows #downloads; returns the number of links
+//                                       href in #download-links, each followed by a second one for the size's backup
+//                                       image when it has one; shows #downloads; returns the number of links
 //   Demo.manifestBudget(manifest)       manifest.budget (written by build/build.js, the one place the limit lives)
 //                                       when it is a whole number from 1 to 2^53 - 1, else null (pure)
 //   Demo.showBudget(env)                env = { document, budget, sizeInfo }; shows 'Budget: 150.0 KB per zip.' in
@@ -236,9 +240,23 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
     return entry.zip;
   };
 
-  // One new { size, bytes, label, href } per name of sizeNames(manifest), in that order, from the first
+  // entry.backup when it is exactly 'backup/<size>.png' of the entry's own size, else ''. The build writes
+  // exactly that for each static backup image, so every other string is rejected, like zipHref.
+  Demo.backupHref = function (entry) {
+    if (entry === null || typeof entry !== 'object') {
+      return '';
+    }
+    var size = entry.size;
+    if (typeof size !== 'string' || !/^\d+x\d+$/.test(size) || entry.backup !== 'backup/' + size + '.png') {
+      return '';
+    }
+    return entry.backup;
+  };
+
+  // One new { size, bytes, label, href, backup } per name of sizeNames(manifest), in that order, from the first
   // manifest entry of each size. bytes is null and label '' when the entry has no valid weight; href is ''
-  // when it has no valid zip. A missing or malformed manifest gives [].
+  // when it has no valid zip and backup is '' when it has no valid image path. A missing or malformed
+  // manifest gives [].
   Demo.sizeInfo = function (manifest) {
     var info = [];
     var names = Demo.sizeNames(manifest);
@@ -256,7 +274,8 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
         size: names[i],
         bytes: label === '' ? null : entry.bytes,
         label: label,
-        href: Demo.zipHref(entry)
+        href: Demo.zipHref(entry),
+        backup: Demo.backupHref(entry)
       });
     }
     return info;
@@ -1076,7 +1095,8 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
 
   // The download links. env = { document, sizeInfo }; everything goes through env. Throws a TypeError naming
   // the id of a missing element. Adds one a.download-link per size (the first entry of each) whose href passes
-  // Demo.zipHref, shows #downloads when there is at least one, and returns how many links it made.
+  // Demo.zipHref, and right after it one for the size's backup image when its path passes Demo.backupHref
+  // (never without the zip link). Shows #downloads when there is at least one link and returns how many it made.
   Demo.createDownloads = function (env) {
     var doc = env.document;
     var els = {};
@@ -1088,6 +1108,7 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
     }
     var list = Array.isArray(env.sizeInfo) ? env.sizeInfo : [];
     var linked = [];
+    var made = 0;
     for (var k = 0; k < list.length; k++) {
       var entry = list[k];
       if (entry === null || typeof entry !== 'object' || linked.indexOf(entry.size) !== -1) {
@@ -1107,9 +1128,21 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
         a.setAttribute('aria-label', entry.size + '.zip, ' + entry.label + ' zipped');
       }
       els['download-links'].appendChild(a);
+      made += 1;
+      var image = Demo.backupHref({ size: entry.size, backup: entry.backup });
+      if (image !== '') {
+        var b = doc.createElement('a');
+        b.setAttribute('class', 'download-link');
+        b.setAttribute('href', image);
+        b.setAttribute('download', '');
+        b.textContent = entry.size + '.png';
+        b.setAttribute('aria-label', entry.size + '.png, static backup image');
+        els['download-links'].appendChild(b);
+        made += 1;
+      }
     }
-    els['downloads'].hidden = linked.length === 0;
-    return linked.length;
+    els['downloads'].hidden = made === 0;
+    return made;
   };
 
   // The scale that fits a banner width into the available width, from MIN_SCALE to 1 in steps of 0.001.

@@ -75,7 +75,7 @@ Done when:
 Depends on: none.
 
 ## 6. Static backup images
-Status: todo
+Status: done
 
 A script renders a static backup image per size (the CTA end frame, London row) in headless Chrome, as Studio asks for a separate backup upload. 300x250 comes first; the other two follow if time allows.
 

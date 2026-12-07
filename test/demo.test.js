@@ -3136,8 +3136,8 @@ test('Demo.sizeInfo: href is the checked zip link of each entry; the dev manifes
   assert.deepEqual(plain(Demo.sizeInfo(manifestOf(SIZES)).map((i) => i.href)), ['', '', '']);
   const info = plain(Demo.sizeInfo({ sizes: [{ size: '300x250', bytes: 18927, zip: 'https://evil.example/x.zip' }, { size: '728x90', zip: 'zips/728x90.zip' }] }));
   assert.deepEqual(info, [
-    { size: '300x250', bytes: 18927, label: '19.0 KB', href: '' },
-    { size: '728x90', bytes: null, label: '', href: 'zips/728x90.zip' },
+    { size: '300x250', bytes: 18927, label: '19.0 KB', href: '', backup: '' }, // backup: M4 feature 6
+    { size: '728x90', bytes: null, label: '', href: 'zips/728x90.zip', backup: '' },
   ]);
 });
 
@@ -3231,7 +3231,7 @@ test('real build: every download link on the page points at the built zip of its
     require(path.join(ROOT, 'build', 'build.js')).build({ root: ROOT, outDir });
     const page = startPage(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8'));
     const links = page.doc.getElementById('download-links').children;
-    assert.equal(links.length, SIZES.length);
+    assert.equal(links.length, SIZES.length * 2, 'a zip and a backup image per size (M4 feature 6)');
     for (const a of links) {
       const file = path.join(outDir, ...a.getAttribute('href').split('/'));
       assert.ok(fs.statSync(file).isFile(), a.getAttribute('href'));
@@ -4119,4 +4119,117 @@ test('real build: the page shows the build\'s own BUDGET_BYTES from dist/manifes
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
+});
+
+// --- backup image links (milestone 4, feature 6) --------------------------------------------
+// See docs/milestones/04-package-and-publish/06-static-backup-images.md. The build lists each size's static
+// backup image in manifest.js as backup: 'backup/<size>.png'; the Download group links it right after the
+// size's zip. The dev server's manifest has no backup key, so the dev page shows no image links.
+
+const BACKUP_ENTRIES = BUILT_ENTRIES.map((e) => ({ ...e, backup: 'backup/' + e.size + '.png' }));
+
+test('Demo.backupHref: exactly backup/<size>.png of the entry\'s own size, else no link', () => {
+  const { Demo } = load();
+  assert.equal(typeof Demo.backupHref, 'function');
+  for (const size of SIZES) {
+    assert.equal(Demo.backupHref({ size, backup: 'backup/' + size + '.png' }), 'backup/' + size + '.png');
+  }
+  const bad = [
+    undefined, null, 'backup/300x250.png', 1, [], {}, { size: '300x250' }, { backup: 'backup/300x250.png' },
+    { size: 'big', backup: 'backup/big.png' }, { size: '300x250', backup: 'backup/728x90.png' },
+    { size: '300x250', backup: '/backup/300x250.png' }, { size: '300x250', backup: './backup/300x250.png' },
+    { size: '300x250', backup: '../backup/300x250.png' }, { size: '300x250', backup: 'https://evil.example/backup/300x250.png' },
+    { size: '300x250', backup: 'javascript:alert(1)' }, { size: '300x250', backup: 'backup/300x250.png?x=1' },
+    { size: '300x250', backup: 'backup/300x250.PNG' }, { size: '300x250', backup: 'backup/300x250.jpg' },
+    { size: '300x250', backup: 'backup\\300x250.png' }, { size: '300x250', backup: 'backup/300x250' },
+    { size: '300x250', backup: 'zips/300x250.zip' }, { size: '300x250', backup: '' }, { size: '300x250', backup: null },
+  ];
+  for (const entry of bad) {
+    assert.equal(Demo.backupHref(entry), '', String(JSON.stringify(entry)));
+  }
+});
+
+test('Demo.sizeInfo: backup is the checked image link of each entry; the dev manifest, old manifests and bad paths give none', () => {
+  const { Demo } = load();
+  assert.deepEqual(plain(Demo.sizeInfo(manifestOf(BACKUP_ENTRIES)).map((i) => i.backup)), ['backup/300x250.png', 'backup/300x600.png', 'backup/728x90.png']);
+  assert.deepEqual(plain(Demo.sizeInfo(manifestOf(BUILT_ENTRIES)).map((i) => i.backup)), ['', '', ''], 'a manifest without images');
+  assert.deepEqual(plain(Demo.sizeInfo(manifestOf(SIZES)).map((i) => i.backup)), ['', '', ''], 'the dev manifest');
+  const info = plain(Demo.sizeInfo({ sizes: [{ size: '300x250', bytes: 18927, zip: 'zips/300x250.zip', backup: 'backup/728x90.png' }, { size: '728x90', backup: 'backup/728x90.png' }] }));
+  assert.deepEqual(info, [
+    { size: '300x250', bytes: 18927, label: '19.0 KB', href: 'zips/300x250.zip', backup: '' },
+    { size: '728x90', bytes: null, label: '', href: '', backup: 'backup/728x90.png' },
+  ]);
+});
+
+test('Demo.createDownloads: each size\'s zip link is followed by its backup image link', () => {
+  const { Demo } = load();
+  const page = fakePage('http://localhost:8790/some/base/');
+  const sizeInfo = Demo.sizeInfo(manifestOf(BACKUP_ENTRIES));
+  assert.equal(Demo.createDownloads({ document: page.doc, sizeInfo }), 6, 'the number of links made');
+  assert.equal(page.doc.getElementById('downloads').hidden, false);
+  const links = page.doc.getElementById('download-links').children;
+  assert.deepEqual(links.map((a) => a.getAttribute('href')), [
+    'zips/300x250.zip', 'backup/300x250.png', 'zips/300x600.zip', 'backup/300x600.png', 'zips/728x90.zip', 'backup/728x90.png',
+  ]);
+  for (const [i, entry] of BACKUP_ENTRIES.entries()) {
+    const zip = links[2 * i];
+    assert.equal(zip.textContent, `${entry.size}.zip`);
+    assert.equal(zip.getAttribute('aria-label'), `${entry.size}.zip, 19.0 KB zipped`, 'the zip link is unchanged');
+    const a = links[2 * i + 1];
+    assert.equal(a.tagName, 'A');
+    assert.equal(a.getAttribute('class'), 'download-link');
+    assert.equal(new URL(a.getAttribute('href'), page.location.href).pathname, `/some/base/backup/${entry.size}.png`, 'works from a sub-path');
+    assert.equal(a.getAttribute('download'), '', 'saves the file instead of opening it');
+    assert.equal(a.textContent, `${entry.size}.png`);
+    assert.equal(a.getAttribute('aria-label'), `${entry.size}.png, static backup image`);
+    assert.equal(a.hasAttribute('target'), false);
+  }
+});
+
+test('Demo.createDownloads: no image link without its zip link, for a bad path, or twice for a size', () => {
+  const { Demo } = load();
+  const cases = [
+    [[{ size: '300x250', href: '', backup: 'backup/300x250.png' }], []],
+    [[{ size: '300x250', href: 'zips/300x250.zip', backup: 'https://evil.example/backup/300x250.png' }], ['zips/300x250.zip']],
+    [[{ size: '300x250', href: 'zips/300x250.zip', backup: 'backup/728x90.png' }], ['zips/300x250.zip']],
+    [[{ size: '300x250', href: 'zips/300x250.zip' }], ['zips/300x250.zip']],
+    [[{ size: '300x250', href: 'zips/300x250.zip', backup: 'backup/300x250.png' }, { size: '300x250', href: 'zips/300x250.zip', backup: 'backup/300x250.png' }], ['zips/300x250.zip', 'backup/300x250.png']],
+  ];
+  for (const [sizeInfo, hrefs] of cases) {
+    const page = fakePage();
+    assert.equal(Demo.createDownloads({ document: page.doc, sizeInfo }), hrefs.length, JSON.stringify(sizeInfo));
+    assert.deepEqual(page.doc.getElementById('download-links').children.map((a) => a.getAttribute('href')), hrefs);
+    assert.equal(page.doc.getElementById('downloads').hidden, hrefs.length === 0);
+  }
+});
+
+test('Demo.start: a manifest with images links them; the dev manifest still gives no links and no new globals', () => {
+  const { manifestSource } = require(path.join(ROOT, 'build', 'build.js'));
+  const built = startPage(manifestSource(BACKUP_ENTRIES, 150000));
+  assert.deepEqual(built.doc.getElementById('download-links').children.map((a) => a.getAttribute('href')), BACKUP_ENTRIES.flatMap((e) => [e.zip, e.backup]));
+  const dev = startPage(manifestSource(SIZES));
+  assert.deepEqual(dev.doc.getElementById('download-links').children, []);
+  assert.equal(dev.doc.getElementById('downloads').hidden, true);
+  assert.deepEqual(Object.keys(built.context).sort(), ['Demo', 'DemoManifest', 'clearTimeout', 'document', 'history', 'location', 'setTimeout']);
+});
+
+test('real build: the page links each size\'s backup image, and the link opens the published PNG', () => {
+  const os = require('node:os');
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dco-demo-backup-'));
+  try {
+    require(path.join(ROOT, 'build', 'build.js')).build({ root: ROOT, outDir });
+    const page = startPage(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8'));
+    const hrefs = page.doc.getElementById('download-links').children.map((a) => a.getAttribute('href'));
+    assert.deepEqual(hrefs.filter((h) => h.startsWith('backup/')), SIZES.map((s) => `backup/${s}.png`));
+    for (const href of hrefs.filter((h) => h.startsWith('backup/'))) {
+      const data = fs.readFileSync(path.join(outDir, ...href.split('/')));
+      assert.deepEqual(data.subarray(0, 8), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), `${href} is a PNG`);
+    }
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('demo/index.html names no image: the image links come from the manifest', () => {
+  assert.doesNotMatch(read(HTML_FILE), /\.png\b|backup\//);
 });

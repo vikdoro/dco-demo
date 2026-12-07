@@ -189,10 +189,11 @@ test('build.js exports listSizes, sizeFiles, buildSize and build', () => {
 });
 
 // Milestone 3 feature 7: build.js may also require its own ./zip.js (itself built-ins only, see zip.test.js).
-test('build.js uses only Node built-ins (and its own ./zip.js)', () => {
+// Milestone 4 feature 6: and its own ./backup.js (built-ins only, see backup.test.js).
+test('build.js uses only Node built-ins (and its own ./zip.js and ./backup.js)', () => {
   const source = fs.readFileSync(BUILD_FILE, 'utf8');
   for (const m of source.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)) {
-    if (m[1] === './zip.js') continue;
+    if (m[1] === './zip.js' || m[1] === './backup.js') continue;
     assert.match(m[1], /^node:/, `require('${m[1]}') is a node: built-in`);
   }
 });
@@ -583,11 +584,12 @@ test('real build: dist/ root holds exactly the demo files and manifest.js next t
   load().build({ root: ROOT, outDir });
   assert.deepEqual(rootFiles(outDir), DEMO_ROOT_FILES);
   // Milestone 3 feature 7: plus zips/, and every manifest entry carries its zip and weight.
-  assert.deepEqual(rootDirs(outDir), [...SIZES].sort().concat('zips'));
+  // Milestone 4 feature 6: plus backup/, and every manifest entry also carries its backup image.
+  assert.deepEqual(rootDirs(outDir), [...SIZES, 'backup', 'zips'].sort());
   for (const name of DEMO_FILES) {
     assert.deepEqual(fs.readFileSync(path.join(outDir, name)), fs.readFileSync(path.join(ROOT, 'demo', name)), `${name} is demo/${name}`);
   }
-  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [...SIZES].sort().map((size) => zipEntryOf(outDir, size)), budget: 150000 }); // + budget: M4 feature 3
+  assert.deepEqual(runManifest(fs.readFileSync(path.join(outDir, 'manifest.js'), 'utf8')), { sizes: [...SIZES].sort().map((size) => ({ ...zipEntryOf(outDir, size), backup: 'backup/' + size + '.png' })), budget: 150000 }); // + budget: M4 feature 3, backup: M4 feature 6
 });
 
 test('real build: nothing from src/ or dev/ is mixed into the demo files', () => {

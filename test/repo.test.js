@@ -45,9 +45,9 @@ test('dist/ and node_modules/ are git-ignored', () => {
   }
 });
 
-test('dev/ holds only the dev check files', () => {
+test('dev/ holds only the dev check files and the backup render script', () => {
   const names = fs.readdirSync(path.join(ROOT, 'dev')).filter((n) => !n.startsWith('.')).sort();
-  assert.deepEqual(names, ['check.html', 'overflow-check.js']);
+  assert.deepEqual(names, ['check.html', 'overflow-check.js', 'render-backup.js']); // + the backup render script: M4 feature 6
 });
 
 test('nothing under src/ references the dev check', () => {

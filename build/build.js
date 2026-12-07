@@ -18,10 +18,17 @@
 // removes the staging folder and leaves outDir as it was. Only a clean build is moved into outDir,
 // the old size folders and zips/ replaced. A failing rename in that last step is not rolled back.
 // A build with no sizes fails: an empty build is never a pass.
+// If <root>/backup/ exists, every size built needs its static backup image backup/<size>.png there: checked by
+// build/backup.js (a PNG of the size's dimensions, at most 40 KB; a symlink or folder is refused) and copied
+// byte for byte to <outDir>/backup/<size>.png, next to zips/ and never inside a zip. A missing or bad image
+// fails the build with the other problems. The images come from `npm run backup` (dev/render-backup.js); the
+// build never renders. <outDir>/backup/ is the build's own folder, replaced whole like zips/. Each result
+// gains backup (the published path) and manifest.js lists it after the zip, only for a copied image.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { zipDir } = require('./zip.js');
+const { BACKUP_DIR, backupPath, backupProblems } = require('./backup.js');
 
 // The weight budget per size's zip: 150 KB of 1000 bytes. Google-hosted libraries are not in the zip.
 const BUDGET_BYTES = 150000;
@@ -136,7 +143,7 @@ function buildZip(options) {
 }
 
 // The text of manifest.js: a classic script defining DemoManifest, one entry per size.
-// An item is a size name or { size, bytes?, zip? }; only those keys are written. A budget (not
+// An item is a size name or { size, bytes?, zip?, backup? }; only those keys are written. A budget (not
 // validated here) is written after the sizes; without one the manifest has no budget key.
 function manifestSource(sizes, budget) {
   const entries = sizes.map((item) => {
@@ -149,6 +156,9 @@ function manifestSource(sizes, budget) {
     }
     if (item.zip !== undefined) {
       entry.zip = item.zip;
+    }
+    if (item.backup !== undefined) {
+      entry.backup = item.backup;
     }
     return entry;
   });
@@ -211,6 +221,9 @@ function build(options) {
   if (sizes.includes('zips')) {
     throw new Error('Size name "zips" is reserved for ' + path.join(outDir, 'zips') + '/');
   }
+  if (sizes.includes(BACKUP_DIR)) {
+    throw new Error('Size name "' + BACKUP_DIR + '" is reserved for ' + path.join(outDir, BACKUP_DIR) + '/');
+  }
 
   // Staging is inside outDir so the final move is a same-device rename.
   const existed = fs.existsSync(outDir);
@@ -244,6 +257,43 @@ function build(options) {
       }
     }
 
+    // The static backup images, when the repo has a backup/ folder: checked and staged for every size.
+    if (isDirectory(path.join(root, BACKUP_DIR))) {
+      for (const size of sizes) {
+        try {
+          const rel = backupPath(size);
+          const source = path.join(root, ...rel.split('/'));
+          let stat = null;
+          try {
+            stat = fs.lstatSync(source);
+          } catch (err) {
+            stat = null;
+          }
+          if (stat === null) {
+            throw new Error('Size "' + size + '": no backup image ' + rel + ' (render it with npm run backup)');
+          }
+          if (!stat.isFile()) {
+            throw new Error('Size "' + size + '": ' + rel + ' is not a regular file');
+          }
+          const bytes = fs.readFileSync(source);
+          const found = backupProblems(size, bytes);
+          if (found.length > 0) {
+            problems.push(...found.map((line) => 'Size "' + size + '": ' + line));
+            continue;
+          }
+          const target = path.join(staging, ...rel.split('/'));
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.writeFileSync(target, bytes);
+          const result = results.find((r) => r.size === size);
+          if (result) {
+            result.backup = path.join(path.resolve(outDir), ...rel.split('/'));
+          }
+        } catch (err) {
+          problems.push(err.message.includes('"' + size + '"') ? err.message : 'Size "' + size + '": ' + err.message);
+        }
+      }
+    }
+
     if (problems.length > 0) {
       fs.rmSync(staging, { recursive: true, force: true });
       if (!existed) {
@@ -261,11 +311,21 @@ function build(options) {
     // zips/ is the one folder the build owns: replaced whole so no stale zip survives.
     fs.rmSync(path.resolve(outDir, 'zips'), { recursive: true, force: true });
     fs.renameSync(path.join(staging, 'zips'), path.resolve(outDir, 'zips'));
+    // Same for backup/: no stale image survives, and a root without backup/ leaves none.
+    fs.rmSync(path.resolve(outDir, BACKUP_DIR), { recursive: true, force: true });
+    if (fs.existsSync(path.join(staging, BACKUP_DIR))) {
+      fs.renameSync(path.join(staging, BACKUP_DIR), path.resolve(outDir, BACKUP_DIR));
+    }
     if (isDirectory(path.join(root, 'demo'))) {
       buildDemo({
         root,
         outDir,
-        sizes: results.map((r) => ({ size: r.size, bytes: r.bytes, zip: 'zips/' + r.size + '.zip' })),
+        sizes: results.map((r) => ({
+          size: r.size,
+          bytes: r.bytes,
+          zip: 'zips/' + r.size + '.zip',
+          backup: r.backup === undefined ? undefined : backupPath(r.size),
+        })),
         budget,
       });
     }
