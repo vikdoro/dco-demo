@@ -259,7 +259,7 @@ Current state: the 25 new tests fail (`Demo.createController`, `sizeDimensions` 
   - Click Berlin. The address becomes `/?loc=berlin` and the banner restarts in German ("Barcelona: Sonne, Strand und Tapas warten auf Sie", "ab 49 €").
   - Click 728x90. The address becomes `/?loc=berlin&size=728x90`, and the iframe is exactly 728×90 with no scroll bar (the inner document's scroll size is 728×90). Check this in a window at least 800 px wide: in a narrower one the `.banner-frame` flex item shrinks below 728 px (feature 1's CSS; feature 9 fixes the narrow layout).
   - `history.length` in the console stays at its starting value (a fresh tab may already show 2) through any number of clicks. Back leaves the page.
-  - When the animation has ended, click Replay. The animation restarts (the CTA fades in again at about 7.5 s) without reloading, and the status reads "Replaying Berlin, 728x90". Click Berlin again (already pressed): it replays too.
+  - When the animation has ended, click Replay. The animation restarts (the CTA fades in again at about 5 s) without reloading, and the status reads "Replaying Berlin, 728x90". Click Berlin again (already pressed): it replays too.
   - Click 300x600 and then Replay at once, before the banner has loaded. The banner reloads and finishes normally.
   - Paste http://localhost:8080/?loc=budapest&size=300x600 into a new tab. Budapest and 300x600 are pressed, and the Hungarian banner shows ("Gyönyörű Lisszabon egy rövid repülőútra", "19 990 Ft-tól").
   - http://localhost:8080/?broken=1&size=728x90 shows the fallback banner with no city pressed. Clicking London shows the London banner, and the address becomes `/?size=728x90`.

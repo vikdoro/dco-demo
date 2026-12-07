@@ -14,7 +14,7 @@ var Banner = Banner || {};
       start: 0,
       tweens: [
         { target: '.scene', at: 0, duration: 0.8, from: { opacity: 0 }, ease: 'power1.out' },
-        { target: '.scene', at: 0, duration: 4, from: { scale: 1.08 }, ease: 'power1.out' },
+        { target: '.scene', at: 0, duration: 2.5, from: { scale: 1.08 }, ease: 'power1.out' },
         { target: '.route', at: 0.4, duration: 0.5, from: { opacity: 0, y: -8 }, ease: 'power2.out' },
         { target: '.logo', at: 0.4, duration: 0.5, from: { opacity: 0 }, ease: 'power1.out' },
         { target: '.headline', at: 0.8, duration: 0.6, from: { opacity: 0, y: 12 }, ease: 'power2.out' }
@@ -22,7 +22,7 @@ var Banner = Banner || {};
     },
     {
       name: 'offer',
-      start: 4,
+      start: 2.5,
       tweens: [
         { target: '.price', at: 0, duration: 0.5, from: { opacity: 0, x: -16 }, ease: 'power2.out' },
         { target: '.period', at: 0.2, duration: 0.5, from: { opacity: 0, x: -16 }, ease: 'power2.out' },
@@ -31,7 +31,7 @@ var Banner = Banner || {};
     },
     {
       name: 'cta',
-      start: 7.5,
+      start: 5,
       tweens: [
         { target: '.cta', at: 0, duration: 0.6, from: { opacity: 0, scale: 0.6 }, ease: 'back.out(2)' }
       ]

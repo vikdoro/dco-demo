@@ -5,7 +5,7 @@
 // the CTA end frame, checks it (destination scene loaded, no fit problems, button shown), takes a 1x PNG of the
 // banner's box and writes it to backup/<size>.png. build/build.js checks and copies those committed images.
 // Needs Chrome (CHROME_PATH, or the macOS app) and the network (the Enabler and GSAP load from Google); about
-// 11 s per size. Talks to Chrome over the DevTools protocol with Node's global WebSocket: no npm packages.
+// 9 s per size. Talks to Chrome over the DevTools protocol with Node's global WebSocket: no npm packages.
 // The dev server listens on port 0 (an OS-chosen port), one tab renders one size at a time.
 
 const fs = require('node:fs');

@@ -8,7 +8,7 @@
 // exits 0 only with 0 problems (1 problems, 2 bad arguments, 3 the check could not run). On a clean https run it
 // also prints a line for the README; the script never edits the README or any other repo file.
 // Needs Node 22 or later (global WebSocket), Chrome (CHROME_PATH, or the macOS app) and the network; about
-// 3 minutes. Talks to Chrome over the DevTools protocol: no npm packages. One tab, one page at a time.
+// 2 minutes. Talks to Chrome over the DevTools protocol: no npm packages. One tab, one page at a time.
 // Privacy: it prints the base URL it was given and the URLs the site itself requested, to stdout only. It sends
 // nothing anywhere except the pages and downloads at that URL and what those pages load themselves in Chrome.
 // An error about a bad URL never echoes the input, so credentials typed by mistake are not printed.
@@ -645,7 +645,7 @@ async function run() {
     }
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true }, sessionId);
 
-    console.log('Checking ' + base + ' (' + plan.length + ' pages, ' + downloads.length + ' downloads, about 3 minutes)');
+    console.log('Checking ' + base + ' (' + plan.length + ' pages, ' + downloads.length + ' downloads, about 2 minutes)');
     for (let i = 0; i < plan.length; i++) {
       const page = plan[i];
       const started = Date.now();

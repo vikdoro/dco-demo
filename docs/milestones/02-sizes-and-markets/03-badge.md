@@ -94,7 +94,7 @@ The badge joins **frame 2 ("offer")**, as one more tween after the price and per
 { target: '.badge', at: 0.4, duration: 0.5, from: { opacity: 0, x: 16 }, ease: 'power2.out' }
 ```
 
-Why frame 2: "Last seats" is urgency about the price, so it arrives with the price; frame 1 is already busy (scene, route, logo, headline) and frame 3 must be the CTA alone (the timeline ends on `.cta`, pinned by tests). Sliding from the right matches its right-edge anchor (the price and period slide from the left). It ends at 4.9 s, 2.6 s before the CTA frame; the total stays 8.1 s (well under 15 s). As a from-tween its end state is exactly the static CSS layout (verified in Chrome: same rect at rest with and without GSAP); during the slide its right edge is at most 16 px past 290, inside the banner's `overflow: hidden`.
+Why frame 2: "Last seats" is urgency about the price, so it arrives with the price; frame 1 is already busy (scene, route, logo, headline) and frame 3 must be the CTA alone (the timeline ends on `.cta`, pinned by tests). Sliding from the right matches its right-edge anchor (the price and period slide from the left). It ends at 3.4 s, 1.6 s before the CTA frame; the total stays 5.6 s (well under 15 s). As a from-tween its end state is exactly the static CSS layout (verified in Chrome: same rect at rest with and without GSAP); during the slide its right edge is at most 16 px past 290, inside the banner's `overflow: hidden`.
 
 For rows without a badge the element still exists (hidden), so `buildTimeline` adds the tween on a `display: none` element. That is harmless in GSAP 3.14.2 (verified: DE runs to the end with no errors, the badge stays `display: none`, 0×0). Not skipped on purpose: `buildTimeline` stays a pure function of `root.querySelector`, with no visibility checks.
 
@@ -114,7 +114,7 @@ Existing tests changed (all in this commit, listed explicitly):
 - `test/main.test.js` — same `parseAttrs` change; the fake `el()` gains the `hidden` property.
 - `test/bind.test.js` — the fake `el()` gains the `hidden` property.
 
-Unchanged tests that keep passing and cover the rest: `FRAMES: every target exists in the 300x250 markup` (needs `.badge` in the markup), the 6–10 s / under 15 s totals, "each selector in one frame only", "timeline ends on the CTA", `layout.test.js` "nothing the feed provides is hard-coded" (already excludes the Badge text), "binding attributes only name real offer keys" (`badge` is already listed), `bind.test.js` "an absent badge key binds an empty string".
+Unchanged tests that keep passing and cover the rest: `FRAMES: every target exists in the 300x250 markup` (needs `.badge` in the markup), the about 5.6 s / under 15 s totals, "each selector in one frame only", "timeline ends on the CTA", `layout.test.js` "nothing the feed provides is hard-coded" (already excludes the Badge text), "binding attributes only name real offer keys" (`badge` is already listed), `bind.test.js` "an absent badge key binds an empty string".
 
 ## Acceptance criteria
 

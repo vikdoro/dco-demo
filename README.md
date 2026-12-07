@@ -42,7 +42,7 @@ Node 20 or later (`engines` in `package.json`). There are no dependencies, so `n
 | `npm run build` | Writes `dist/`: the demo page, one folder and one zip per size, a manifest. Prints each zip's weight and fails over budget. |
 | `npm run preflight` | Builds, then runs our offline zip checks. Run it before uploading a zip to Google's validator. |
 | `npm run backup` | Re-renders `backup/<size>.png` in headless Chrome. Needs Node 22 or later (global `WebSocket`), Chrome (`CHROME_PATH` or the macOS app) and the network. It rewrites committed images. |
-| `npm run live-check -- <url>` | After a deploy, checks the live site in headless Chrome: every page, banner and download, with the real Enabler. Prints a line to paste into this README. Needs Node 22 or later, Chrome (`CHROME_PATH` or the macOS app) and the network. About 3 minutes. |
+| `npm run live-check -- <url>` | After a deploy, checks the live site in headless Chrome: every page, banner and download, with the real Enabler. Prints a line to paste into this README. Needs Node 22 or later, Chrome (`CHROME_PATH` or the macOS app) and the network. About 2 minutes. |
 | `npm run deploy` | Builds, then runs `npx wrangler deploy`. |
 | `npm run deploy -- --dry-run` | Same, but checks without uploading. |
 
@@ -60,7 +60,7 @@ Demo page query keys, for example `/?loc=budapest&size=728x90`:
 - `broken=1` shows the broken row
 - `image=fail` simulates a failing image
 
-Dev-only combination check: `http://localhost:8080/dev/check.html`. It runs all 12 size and row combinations and reports overflow and other problems. It takes about 2-3 minutes, and the tab must stay in front. It is not deployed, because `dev/` is not in `dist/`.
+Dev-only combination check: `http://localhost:8080/dev/check.html`. It runs all 12 size and row combinations and reports overflow and other problems. It takes about 2 minutes, and the tab must stay in front. It is not deployed, because `dev/` is not in `dist/`.
 
 ## What was tested
 

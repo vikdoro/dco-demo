@@ -32,7 +32,7 @@ It loads the landing page, the 9 location x size banners, the broken row, the fa
 
 1. **URL argument.** `npm run live-check -- <url>`, exactly one argument. https for any host; http only for `127.0.0.1` and `localhost`, so a locally served `dist/` can be checked. A path prefix is kept (`https://host/demo/` → base `https://host/demo`). Credentials, a query, a fragment (even an empty `?` or `#`) and malformed percent-encoding are refused: the banner URLs are built by appending to the base, and Enabler.js breaks on malformed `%`. Usage text: `Usage: npm run live-check -- <url>` (`<url>` because http://127.0.0.1 is allowed too).
 2. **Banners are loaded directly, the demo page for the rest.** The 9 combinations load `<base>/<size>/?row=<row>` as the top-level page at the banner's exact viewport. That is the same recipe as `dev/check.html` and `npm run backup`: the overflow check runs on the top window, and a box or scroll mismatch is visible. The demo page itself is checked 4 times: landing, `?broken=1`, `?image=fail`, phone. Loading 9 combinations through the demo page instead would test the same banner bytes inside a scaled iframe and add nothing.
-3. **13 pages, 6 downloads, about 3 minutes.** The 9 banners plus the broken row and the failing image wait for the whole timeline (`Banner.timelineDuration(Banner.FRAMES) * 1000 + 500`, as `render-backup.js` does): about 13 s each, 11 x 13 s ≈ 143 s. The landing page and the phone page wait only for `is-ready` and the feed table (about 3–5 s each). Downloads take a second or two. **Total about 2.5–3 minutes.** The worst case, every page timing out, is about 13 x (20 s + 15 s) ≈ 7.5 minutes.
+3. **13 pages, 6 downloads, about 2 minutes.** The 9 banners plus the broken row and the failing image wait for the whole timeline (`Banner.timelineDuration(Banner.FRAMES) * 1000 + 500`, as `render-backup.js` does): about 10 s each, 11 x 10 s ≈ 110 s. The landing page and the phone page wait only for `is-ready` and the feed table (about 3–5 s each). Downloads take a second or two. **Total about 2 minutes** (measured 2026-12-07: about 1¾ minutes). The worst case, every page timing out, is about 13 x (20 s + 15 s) ≈ 7.5 minutes.
 4. **Real Chrome over CDP, one tab, Node 22+.** Same conventions as `dev/render-backup.js`: `findChrome` is required from `./render-backup.js` (already exported; its exports are pinned by `backup.test.js`, so render-backup.js is **not** changed). `launchChrome` and `connect` are copied into `live-check.js`, not extracted (~70 lines; extracting would change render-backup.js and its pinned exports). Copied launch flags plus these, so headless Chrome talks to nothing but the site and what the site loads: `--disable-background-networking`, `--disable-component-update`, `--disable-sync`, `--disable-domain-reliability`, `--no-pings`. Fresh temp profile (`fs.mkdtempSync(path.join(os.tmpdir(), 'dco-live-check-chrome-'))`), deleted after Chrome has exited (`await browser.exited`, then `fs.rmSync`). `Network.setCacheDisabled({ cacheDisabled: true })`, so every page is fetched fresh.
 5. **Timeouts.** Every CDP `send` rejects after 15 s (`<method> timed out after 15 s`); `Runtime.evaluate` also passes `timeout: 15000`. Each page waits up to 20 s for `is-ready` (`READY_TIMEOUT_MS = 20000`, as render-backup). A timeout or a CDP error on one page becomes a problem for that page and the run goes on. If Chrome itself dies (the socket closes), the run stops with exit 3.
 6. **Expected 404s are an exact, per-page list.** URLs are compared exactly, after dropping a `#fragment`, query included:
@@ -71,12 +71,12 @@ Add `"live-check": "node dev/live-check.js"` to `scripts`. Nothing else changes.
 Add **one row** to the "How to run" table, right after the `npm run backup` row, and change nothing else (the `Live demo:` line and the "What was not tested" live-site bullet stay for the user):
 
 ```
-| `npm run live-check -- <url>` | After a deploy, checks the live site in headless Chrome: every page, banner and download, with the real Enabler. Prints a line to paste into this README. Needs Node 22 or later, Chrome (`CHROME_PATH` or the macOS app) and the network. About 3 minutes. |
+| `npm run live-check -- <url>` | After a deploy, checks the live site in headless Chrome: every page, banner and download, with the real Enabler. Prints a line to paste into this README. Needs Node 22 or later, Chrome (`CHROME_PATH` or the macOS app) and the network. About 2 minutes. |
 ```
 
 ### `dev/live-check.js` (new; CommonJS; `node:` built-ins and `./render-backup.js` only)
 
-Header comment in the style of render-backup.js: what it does, needs (Node 22+, Chrome, network), about 3 minutes, never edits the README, privacy (Decision 10), and the one expected console entry (Decision 7): it must quote `unload is not allowed in this document` and say it comes from Google's Enabler.js and is ignored only from that URL (or with no url). A test checks the header (the text before the first top-level `const`) contains that quote and the word `Enabler`.
+Header comment in the style of render-backup.js: what it does, needs (Node 22+, Chrome, network), about 2 minutes, never edits the README, privacy (Decision 10), and the one expected console entry (Decision 7): it must quote `unload is not allowed in this document` and say it comes from Google's Enabler.js and is ignored only from that URL (or with no url). A test checks the header (the text before the first top-level `const`) contains that quote and the word `Enabler`.
 
 **Exports** (at least these; the tests check presence):
 
@@ -209,7 +209,7 @@ The CDP part takes one JSON snapshot per page after the waits (see Run). `snapsh
 1. `parseArgs(process.argv.slice(2))`; on error print the message (and the usage line) to stderr, exit **2**.
 2. `typeof WebSocket !== 'function'` → stderr `Needs Node 22 or later (global WebSocket).`, exit **3**. `findChrome(process.env, isRegularFile)` throws → its message, exit 3.
 3. Read `dev/overflow-check.js` as text (from `__dirname`). Make a temp profile, launch Chrome, connect, create one target, attach (`flatten: true`), enable `Page`, `Runtime`, `Log`, `Network`; `Network.setCacheDisabled`.
-4. Print `Checking <base> (13 pages, 6 downloads, about 3 minutes)`.
+4. Print `Checking <base> (13 pages, 6 downloads, about 2 minutes)`.
 5. For each page of `pagePlan(base)`, one at a time:
    - Navigate to `about:blank`, wait until it is there, then clear the event list (so a page gets no events of the one before).
    - `Emulation.setDeviceMetricsOverride` with the page's viewport (`deviceScaleFactor: 1`).
@@ -252,7 +252,7 @@ The CDP part is covered by the by-hand acceptance below.
       npm run live-check -- "http://127.0.0.1:$PORT/"; echo "exit=$?"
       kill $SERVER
       ```
-      Expect 13 `ok` page lines (Chrome's Enabler `unload` violation appears on every page and is ignored by Decision 7), `downloads  ok`, `Live check of http://127.0.0.1:<port>: 13 pages, 6 downloads, 0 problems.`, `(No README line for a local URL.)`, `exit=0`, and about 3 minutes. This run sees the paris.svg and simulated-failure.svg 404s and must still report 0: that proves the allowlist. Record the time taken and the output in the report.
+      Expect 13 `ok` page lines (Chrome's Enabler `unload` violation appears on every page and is ignored by Decision 7), `downloads  ok`, `Live check of http://127.0.0.1:<port>: 13 pages, 6 downloads, 0 problems.`, `(No README line for a local URL.)`, `exit=0`, and about 2 minutes. This run sees the paris.svg and simulated-failure.svg 404s and must still report 0: that proves the allowlist. Record the time taken and the output in the report.
 - [ ] **Injected-fault run.** Copy to the scratchpad and break it:
       ```
       BAD=<scratchpad>/dist-bad; rm -rf "$BAD"; cp -R dist "$BAD"

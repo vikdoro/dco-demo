@@ -6,7 +6,7 @@ Milestone 1, feature 8. See [README](README.md#8-three-frame-animation) and [pla
 
 ## Goal
 
-Once the preload has finished and the banner is revealed, a short GSAP timeline plays in three frames: (1) the destination scene and the route, (2) the price and travel period, (3) the CTA end frame. It runs 8.1 s, well under Studio's 15 s limit, and ends on the CTA frame, which is exactly the static CSS layout. GSAP loads from Google's ad CDN.
+Once the preload has finished and the banner is revealed, a short GSAP timeline plays in three frames: (1) the destination scene and the route, (2) the price and travel period, (3) the CTA end frame. It runs 5.6 s, well under Studio's 15 s limit, and ends on the CTA frame, which is exactly the static CSS layout. GSAP loads from Google's ad CDN.
 
 The frame timings are data (`Banner.FRAMES`), kept apart from the GSAP calls (`Banner.buildTimeline(gsap, root, frames)`). This lets node tests check the timings, and the calls made from them, without a browser. The code is a new shared classic script, `src/shared/animate.js`. `main.js` calls `Banner.animate(root)` inside the preload callback, right after `is-ready`. If GSAP failed to load, `Banner.animate` does nothing, and the banner shows its static end frame instead of a blank box.
 
@@ -47,7 +47,7 @@ Banner.FRAMES = [
     start: 0,
     tweens: [
       { target: '.scene', at: 0, duration: 0.8, from: { opacity: 0 }, ease: 'power1.out' },
-      { target: '.scene', at: 0, duration: 4, from: { scale: 1.08 }, ease: 'power1.out' },
+      { target: '.scene', at: 0, duration: 2.5, from: { scale: 1.08 }, ease: 'power1.out' },
       { target: '.route', at: 0.4, duration: 0.5, from: { opacity: 0, y: -8 }, ease: 'power2.out' },
       { target: '.logo', at: 0.4, duration: 0.5, from: { opacity: 0 }, ease: 'power1.out' },
       { target: '.headline', at: 0.8, duration: 0.6, from: { opacity: 0, y: 12 }, ease: 'power2.out' }
@@ -55,15 +55,16 @@ Banner.FRAMES = [
   },
   {
     name: 'offer',
-    start: 4,
+    start: 2.5,
     tweens: [
       { target: '.price', at: 0, duration: 0.5, from: { opacity: 0, x: -16 }, ease: 'power2.out' },
-      { target: '.period', at: 0.2, duration: 0.5, from: { opacity: 0, x: -16 }, ease: 'power2.out' }
+      { target: '.period', at: 0.2, duration: 0.5, from: { opacity: 0, x: -16 }, ease: 'power2.out' },
+      { target: '.badge', at: 0.4, duration: 0.5, from: { opacity: 0, x: 16 }, ease: 'power2.out' }
     ]
   },
   {
     name: 'cta',
-    start: 7.5,
+    start: 5,
     tweens: [
       { target: '.cta', at: 0, duration: 0.6, from: { opacity: 0, scale: 0.6 }, ease: 'back.out(2)' }
     ]
@@ -73,9 +74,9 @@ Banner.FRAMES = [
 
 - `start` is in seconds from the start of the timeline. `at` is in seconds from the frame's `start`. `from` holds the values the element animates **from**. It always animates to its CSS layout.
 - On screen:
-  - **Frame 1 (0–4 s):** the scene fades in over 0.8 s with a slow 4 s settle from 108 % scale. The route pill drops in and the logo fades in at 0.4 s. The headline rises in at 0.8 s. Then the frame holds.
-  - **Frame 2 (4–7.5 s):** the price slides in from the left, with the travel period 0.2 s behind it. Then the frame holds.
-  - **Frame 3 (from 7.5 s):** the CTA pops in, ending at **8.1 s**. That is the end frame, and it stays.
+  - **Frame 1 (0–2.5 s):** the scene fades in over 0.8 s with a 2.5 s settle from 108 % scale. The route pill drops in and the logo fades in at 0.4 s. The headline rises in at 0.8 s. Then the frame holds.
+  - **Frame 2 (2.5–5 s):** the price slides in from the left, with the travel period 0.2 s behind it and the badge (milestone 2, feature 3) sliding in from the right 0.4 s after the price, ending at 3.4 s. Then the frame holds.
+  - **Frame 3 (from 5 s):** the CTA pops in, ending at **5.6 s**. That is the end frame, and it stays.
 - The structure is cumulative: each frame adds to the previous one, and nothing leaves. Every element sits in a fixed place in the 300x250 layout, so the frames never overlap.
 - At scale 1.08 the 140 px scene grows 5.6 px on each side. Its lower edge stays above the headline at 150 px, and `.banner` clips the top.
 - The rules that the tests pin (milestone 2 may change the numbers within them):
@@ -83,12 +84,13 @@ Banner.FRAMES = [
   - Each tween has exactly the keys `target`, `at`, `duration`, `from` and `ease`. `target` is a single `.class` selector present in `index.html`. `at` is ≥ 0. `0 < duration ≤ 4`. `ease` is a non-empty string. `from` holds only numeric `opacity`, `x`, `y` or `scale`, so there is no repeat, yoyo, delay or callback.
   - Frame 1 animates `.scene` and `.route`. Frame 2 animates `.price` and `.period`. Frame 3 animates `.cta`. Each selector belongs to one frame only.
   - Each tween ends (`frame.start + at + duration`) no later than the next frame's `start`. The single last-ending tween is `.cta`.
-  - The total is under 15 s, and between 6 and 10 s.
+  - The offer frame starts at about 2.5 s and the CTA frame at about 5 s (each within 0.15 s).
+  - The total is under 15 s, and about 5.6 s (within 0.15 s).
 
 #### `Banner.timelineDuration(frames)` → number (pure)
 
 - If `frames` is not an array, it throws a `TypeError` whose message contains `frames`.
-- It returns the maximum of `frame.start + tween.at + tween.duration` over all tweens, or `0` when there are none. A frame with no tweens adds nothing. For `Banner.FRAMES` it returns `8.1`.
+- It returns the maximum of `frame.start + tween.at + tween.duration` over all tweens, or `0` when there are none. A frame with no tweens adds nothing. For `Banner.FRAMES` it returns `5.6`.
 
 #### `Banner.buildTimeline(gsap, root, frames)` → the timeline
 
@@ -159,7 +161,7 @@ No change. Both pick up `src/shared/animate.js` automatically. `npm run build` n
   - a missing GSAP leaves a complete, static end frame (this is the backlog item "Static end frame if GSAP fails to load");
   - nothing in the CSS hides content waiting for JavaScript.
 - **Cumulative frames, not replacing ones.** The 300x250 layout puts every element in its own fixed place. A build-up reads well at this size, needs no layout change, and leaves the full message on the end frame, which is what most viewers see.
-- **8.1 s total**: a 4 s first frame (the scene and the headline need reading time), 3.5 s for the offer, then the CTA. That is well under 15 s, with room for milestone 2's longer DE copy.
+- **5.6 s total** (was 8.1 s; see Changes): a 2.5 s first frame (the headline has landed by 1.4 s, leaving about 1 s to read it), 2.5 s for the offer, then the CTA. Only the frame starts and the scene's scale settle (4 s → 2.5 s, so it ends by the offer frame) change; every other `at`, `duration`, `from` and `ease` is as before, so the look is the same, only quicker. Still well under 15 s.
 - **Labels per frame** (`destination`, `offer`, `cta`) cost nothing and make the frames visible in GSAP DevTools, and seekable later (`tl.seek('cta')`).
 - **GSAP 3.14.2**: the newest version Google hosts at `cached_libs/` (see the probe above). The Studio-documented 3.12.5 path is a 404 today.
 - **Fakes shaped like the real GSAP.** The test fake's `Timeline` methods live on the prototype and throw `TypeError('Illegal invocation ...')` without a Timeline as `this`. The real `from` misbehaves silently instead, which a test could not see, so the fake is stricter. `gsap.timeline` is an own function, as in the real library.
@@ -207,20 +209,41 @@ Planner's run before implementation: `npm test` → 196 tests, 152 pass, 44 fail
 
 The planner also ran the tests against a throwaway reference implementation, which passed all 196, and then removed it. Mutations of that implementation were caught: a detached `tl.from` failed 16 tests, a detached `restart` 2, and `animate` before `is-ready` 2.
 
+### Snappier timeline (2026-12-07 change)
+
+- **Changed `test/animate.test.js`** (by the planner, do not edit):
+  - New test `FRAMES: the snappier timeline, the offer frame at about 2.5 s and the CTA frame at about 5 s`: `offer.start` and `cta.start` within 0.15 s of 2.5 and 5.
+  - `timelineDuration: the real FRAMES total is under 15 s (about 5.6 s, the snappier timeline)` replaces the "between 6 and 10 s" check with "within 0.15 s of 5.6" (and still under 15 s).
+  - The existing rules still hold and catch a half-done change: a frame's tweens end by the next frame's start (so the scene's scale settle must shrink to ≤ 2.5 s), the CTA ends last, the badge ends at least 1 s before the CTA frame (3.4 ≤ 4).
+- Planner's run before the change: `npm test` → 1037 tests, 1035 pass, 2 fail (exactly the two above: `offer` starts at 4, `cta` at 7.5; total 8.1).
+- **Dev scripts: no change.** `dev/render-backup.js`, `dev/live-check.js` and `dev/overflow-check.js` (and `DevCheck.runAll` in `dev/check.html`) read the wait from the page, `Banner.timelineDuration(Banner.FRAMES) * 1000 + 500`, so they shorten on their own (8.6 s → 6.1 s after `is-ready`). Their fixed timeouts (ready, page load) stay as generous as they are. Only the header comment of `dev/render-backup.js` ("about 11 s per size") states the old timing and becomes "about 9 s per size".
+- **Backup images**: `backup/*.png` are rendered at the CTA end frame, which is the CSS layout and unchanged, so they should look the same. The executor re-renders them (`npm run backup`) and looks at all three. A re-render is not byte-stable (anti-aliasing); a changed file that looks the same is fine.
+- **Docs that state the old timing as a current fact** (the executor updates the numbers only, nothing else):
+  - `docs/milestones/02-sizes-and-markets/03-badge.md` line ~97: badge ends at 3.4 s, 1.6 s before the CTA frame; total 5.6 s.
+  - `docs/milestones/02-sizes-and-markets/06-728x90-layout.md` lines ~142–143: CTA lands at 5.6 s (wait about 10 s); price, period and badge at 2.5 s; CTA at 5 s.
+  - `docs/milestones/02-sizes-and-markets/07-300x600-layout.md` line ~129: ~2.5 s and ~5 s.
+  - `docs/milestones/02-sizes-and-markets/08-combination-check.md` line ~66: 5.6 s + 0.5 s today.
+  - `docs/milestones/03-demo-page/03-switches-and-replay.md` line ~262: the CTA fades in again at about 5 s.
+  - `docs/milestones/04-package-and-publish/06-static-backup-images.md` line ~108: 5.6 s today.
+  - `docs/milestones/04-package-and-publish/10-live-link-check.md` line ~35: about 10 s per banner, 11 x 10 s ≈ 110 s, total about 2–2.5 minutes (worst case unchanged).
+  - The root `README.md` states no timings: no change.
+
 ## Acceptance criteria
 
-- [ ] `npm test` exits 0 with every test passing, old and new (Node 20+; checked on v26.14.0). That is 196 tests.
+- [ ] `npm test` exits 0 with every test passing, old and new (Node 20+; checked on v26.14.0). That was 196 tests when the feature was built; 1037 since the 2026-12-07 change.
+- [ ] **2026-12-07 change:** `npm test` exits 0, 1037 tests, all pass. `test/` is unchanged from the planner's version. Only `src/shared/animate.js` (the `FRAMES` numbers: offer `start: 2.5`, cta `start: 5`, the `.scene` scale tween `duration: 2.5`; the header comment may stay) and the docs listed under "Snappier timeline" (plus the one comment in `dev/render-backup.js`) change. `Banner.timelineDuration(Banner.FRAMES)` is `5.6` (floating point: within 1e-9).
+- [ ] **2026-12-07 change:** `npm run build` succeeds and prints its weights as before (animate.js grows by at most a few bytes). `npm run dev`, `/dev/check.html` in headless Chrome over CDP, alone in its tab and in front, ends with "Done: 12 combinations, 0 with problems." `npm run backup` writes three PNGs that look like the CTA end frame (scene, route, logo, headline, price, period, badge for EN, "Book now"). `npm run live-check -- http://127.0.0.1:<port>/` against `python3 -m http.server` serving `dist/` on an OS-chosen free port bound to 127.0.0.1 reports 0 problems.
 - [ ] The test files are unchanged from the planner's version (`test/animate.test.js`, `test/main.test.js`, `test/layout.test.js`, `test/build.test.js`).
 - [ ] Only `src/shared/animate.js` is added. Only `src/shared/main.js` and `src/sizes/300x250/index.html` are changed in `src/` (plus the `Status:` lines when checked). `build/` and the CSS are untouched.
 - [ ] `animate.js` and `main.js` are ES5 style (eyeball: no `=>`, `let`/`const`, `...`, `?.` or `Promise`). Every GSAP call is a method call (`gsap.timeline(`, `tl.from(`, `tl.addLabel(`, `.restart(`, `.progress(`, `.kill(`).
 - [ ] `npm run build` prints `dist/300x250: 12 files`, and `ls dist/300x250` includes `animate.js`.
 - [ ] **By eye, built banner, real Enabler and GSAP.** Run `npm run build`, then `cd dist && python3 -m http.server 8081`. Open `http://localhost:8081/300x250/` in Chrome with DevTools open (Console and Network):
   1. Network shows `gsap_3.14.2_min.js` 200 from `s0.2mdn.net` and `animate.js` 200 from `localhost:8081/300x250/`. In the console, `gsap.version` prints `'3.14.2'`, and there are no errors.
-  2. The banner first appears (at `is-ready`) as a plain `#0B3D5C` box. The Rome scene fades in over it and settles slowly. "London → Rome" and "Vela Air" arrive at about 0.4 s, and "Rome is closer than you think" rises in at about 0.8 s. Price, period and CTA are **not** visible yet, and the end frame never flashes before the animation.
-  3. At about 4 s, "from £39" slides in from the left, with "Travel Jan to Mar 2027" just behind it.
-  4. At about 7.5 s, the yellow "Book now" pops in (a slight overshoot). From about 8.1 s nothing moves: the banner is the full layout, as in feature 7, which is the CTA end frame.
-  5. In the console, `Banner.timelineDuration(Banner.FRAMES)` prints `8.1`. `Banner.replay()` returns `true` and the three frames play again from a plain box. Clicking during the animation still logs `Exit "Exit" invoked.`.
-- [ ] **By eye, slow image (dev server):** run `IMAGE_DELAY_MS=1500 npm run dev` and open `http://localhost:8080/300x250/`. The image is requested only after Enabler's startup events (about 2.5 s after load, as measured), so the page is blank for about 4 s (Enabler startup plus the 1.5 s delay), and the animation starts only when the banner appears, with the scene fading in. Then run `IMAGE_DELAY_MS=5000 npm run dev` and reload. About 3 s after the image request (about 5.5 s after load), the fallback (`no-image`) appears and animates: the route and logo at about 0.4 s, the headline at about 0.8 s, the price and period at about 4 s, and the CTA at about 7.5 s, all over plain colour. The scene never appears, even after `rome.svg` completes 5 s after its request (about 7.5 s after load).
+  2. The banner first appears (at `is-ready`) as a plain `#0B3D5C` box. The Rome scene fades in over it and settles. "London → Rome" and "Vela Air" arrive at about 0.4 s, and "Rome is closer than you think" rises in at about 0.8 s. Price, period and CTA are **not** visible yet, and the end frame never flashes before the animation.
+  3. At about 2.5 s, "from £39" slides in from the left, with "Travel Jan to Mar 2027" just behind it.
+  4. At about 5 s, the yellow "Book now" pops in (a slight overshoot). From about 5.6 s nothing moves: the banner is the full layout, as in feature 7, which is the CTA end frame.
+  5. In the console, `Banner.timelineDuration(Banner.FRAMES)` prints `5.6`. `Banner.replay()` returns `true` and the three frames play again from a plain box. Clicking during the animation still logs `Exit "Exit" invoked.`.
+- [ ] **By eye, slow image (dev server):** run `IMAGE_DELAY_MS=1500 npm run dev` and open `http://localhost:8080/300x250/`. The image is requested only after Enabler's startup events (about 2.5 s after load, as measured), so the page is blank for about 4 s (Enabler startup plus the 1.5 s delay), and the animation starts only when the banner appears, with the scene fading in. Then run `IMAGE_DELAY_MS=5000 npm run dev` and reload. About 3 s after the image request (about 5.5 s after load), the fallback (`no-image`) appears and animates: the route and logo at about 0.4 s, the headline at about 0.8 s, the price and period at about 2.5 s, and the CTA at about 5 s, all over plain colour. The scene never appears, even after `rome.svg` completes 5 s after its request (about 7.5 s after load).
 - [ ] **By eye, GSAP fails to load (built banner):**
   1. On the built banner from above, in Network, right-click `gsap_3.14.2_min.js` → **Block request URL**, then reload with **Disable cache** ticked.
   2. The console shows only Chrome's `net::ERR_BLOCKED_BY_CLIENT` for the GSAP URL, with no uncaught errors. `typeof gsap` is `'undefined'`.
@@ -232,3 +255,7 @@ The planner also ran the tests against a throwaway reference implementation, whi
 1. GSAP version: 3.14.2 is used because the Studio-documented 3.12.5 URL is a 404. If the README or the application should cite "Studio's documented GSAP", say so and pin 3.11.5 instead (also 200). The default is 3.14.2, the newest hosted.
 2. The frames are cumulative (nothing leaves). A "true" three-frame build, where the headline makes way for the price and so on, would need layout changes per frame. The default is cumulative, revisited in milestone 2 when 728x90 (which has little room) arrives.
 3. In the no-image fallback, frame 1 is plain colour for about 0.4 s before the route arrives. Milestone 2 could shorten that, for example by skipping the scene tweens under `.no-image`. The default is to leave it.
+
+## Changes
+
+- 2026-12-07: The banner felt slow, so the timeline is tightened: the price frame starts at 2.5 s instead of 4 s, the CTA frame at 5 s instead of 7.5 s, and the scene's scale settle lasts 2.5 s instead of 4 s, for a total of 5.6 s instead of 8.1 s; three frames, from tweens only, the Enabler-init wait, polite load, visibility wait and image preload are unchanged.

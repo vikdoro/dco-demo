@@ -105,7 +105,7 @@ The run (`node dev/render-backup.js [size ...]`, by hand, not tested):
    - `Emulation.setDeviceMetricsOverride({ width, height, deviceScaleFactor: 1, mobile: false })`.
    - `Page.navigate({ url: bannerUrl(origin, size) })`.
    - Poll `Runtime.evaluate` every 100 ms until `#banner` has `is-ready` (give up after 20 s: failure "never became ready"). It took about 2.6–2.9 s in the measured run.
-   - Wait `Banner.timelineDuration(Banner.FRAMES) * 1000 + 500` ms, read from the page (8.1 s today; the same wait as `DevCheck.runAll`).
+   - Wait `Banner.timelineDuration(Banner.FRAMES) * 1000 + 500` ms, read from the page (5.6 s today; the same wait as `DevCheck.runAll`).
    - Check before capturing (each failure is a problem for that size): `#banner` does not have `no-image` (the destination scene loaded); `Banner.fitProblems` is an empty array; `.cta`'s computed opacity is `'1'`.
    - `Page.captureScreenshot({ format: 'png', clip: captureClip(size) })`, decode the base64.
    - `backupProblems(size, bytes)`. If the size has no problems, write `backup/<size>.png` (create `backup/` if needed). If it has any, do **not** write into `backup/`: write the bytes to a fresh `os.tmpdir()` file and print its path with the problems.

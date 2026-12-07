@@ -190,6 +190,13 @@ test('FRAMES: three frames in order, destination, offer, cta, starting at 0 with
   }
 });
 
+test('FRAMES: the snappier timeline, the offer frame at about 2.5 s and the CTA frame at about 5 s', () => {
+  const f = frames(loadAnimate());
+  const start = (name) => f.find((fr) => fr.name === name).start;
+  assert.ok(Math.abs(start('offer') - 2.5) < 0.15, `offer starts at ${start('offer')} s, about 2.5 s`);
+  assert.ok(Math.abs(start('cta') - 5) < 0.15, `cta starts at ${start('cta')} s, about 5 s`);
+});
+
 test('FRAMES: every tween is a from tween on one class selector with a duration and an ease', () => {
   for (const fr of frames(loadAnimate())) {
     for (const t of fr.tweens) {
@@ -263,12 +270,12 @@ test('FRAMES: every target exists in every size\'s markup', () => {
 
 // --- Banner.timelineDuration: the total -----------------------------------------------------
 
-test('timelineDuration: the real FRAMES total is under 15 s (and between 6 and 10 s)', () => {
+test('timelineDuration: the real FRAMES total is under 15 s (about 5.6 s, the snappier timeline)', () => {
   const B = loadAnimate().Banner;
   const total = B.timelineDuration(B.FRAMES);
   assert.equal(typeof total, 'number');
   assert.ok(total < 15, `total ${total} s is under 15 s`);
-  assert.ok(total >= 6 && total <= 10, `total ${total} s is a short ad animation`);
+  assert.ok(Math.abs(total - 5.6) < 0.15, `total ${total} s is about 5.6 s`);
 });
 
 test('timelineDuration: the latest frame.start + at + duration; 0 for no frames', () => {
