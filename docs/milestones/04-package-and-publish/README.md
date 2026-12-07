@@ -111,7 +111,7 @@ Done when:
 Depends on: 5.
 
 ## 9. README
-Status: todo
+Status: done
 
 A root `README.md` maps what the demo shows to the plan's requirements table, and says how to run it and what was and was not tested.
 
