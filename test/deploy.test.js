@@ -116,6 +116,7 @@ test('package.json: npm run deploy runs build/deploy.js; the other scripts are u
     backup: 'node dev/render-backup.js',
     deploy: 'node build/deploy.js',
     preflight: 'node build/build.js && node build/preflight.js',
+    'live-check': 'node dev/live-check.js',
   });
 });
 

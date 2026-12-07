@@ -8,7 +8,8 @@
     "build": "node build/build.js",
     "backup": "node dev/render-backup.js",
     "deploy": "node build/deploy.js",
-    "preflight": "node build/build.js && node build/preflight.js"
+    "preflight": "node build/build.js && node build/preflight.js",
+    "live-check": "node dev/live-check.js"
   },
   "engines": {
     "node": ">=20"

@@ -123,7 +123,7 @@ Done when:
 Depends on: 3, 6, 7, 8 (the validator line may say "not run" if feature 8 is cut).
 
 ## 10. Live link check
-Status: todo
+Status: done
 
 After you deploy, a headless run against the public URL confirms the page and all three banners work from a clean browser, with the real Enabler.
 
