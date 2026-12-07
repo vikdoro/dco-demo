@@ -2246,7 +2246,7 @@ test('demo/index.html: the problem list is a hidden, labelled section between th
   assert.ok('hidden' in a, 'hidden until the script shows it');
   assert.ok(main.indexOf('<iframe') < main.indexOf('id="problems"') && main.indexOf('id="problems"') < main.indexOf('id="feed-row"'));
   const inner = section[2];
-  assert.match(inner, /^\s*<h2 id="problems-heading">What the banner fixed<\/h2>\s*<p class="problems-note">[^<]+<\/p>\s*<ul id="problems-list" class="problems-list" aria-live="polite"><\/ul>\s*$/);
+  assert.match(inner, /^\s*<h2 id="problems-heading">What the banner fixed<\/h2>\s*<p class="problems-note">[^<]+<\/p>\s*<ul id="problems-list" class="problems-list" aria-live="polite"><\/ul>\s*(?:<div id="timings"[^>]*>[\s\S]*?<\/div>\s*)?$/, 'heading, note, list, then only the feature 11 #timings block');
   const note = /<p class="problems-note">([^<]+)<\/p>/.exec(inner)[1];
   assert.ok(note.length <= 160, 'one short sentence or two');
   assert.match(note, /console/, 'says where these notes go in a live campaign');
@@ -3287,7 +3287,7 @@ test('landing copy: the paragraph says what the demo is and that the location sw
 test('landing copy: one h1 on the page, h2 below it; the title and the feed note stay', () => {
   const html = read(HTML_FILE);
   assert.equal((html.match(/<h1\b/g) || []).length, 1, 'one h1');
-  assert.deepEqual([...html.matchAll(/<h([1-6])\b/g)].map((m) => m[1]), ['1', '2'], 'h1 in the header, then the problem list h2');
+  assert.deepEqual([...html.matchAll(/<h([1-6])\b/g)].map((m) => m[1]), ['1', '2', '3'], 'h1 in the header, then the problem list h2, then the timing log h3');
   assert.match(html, /<title>Vela Air dynamic banner demo<\/title>/);
   assert.match(html, /<p class="feed-note">[^<]*ad server[^<]*<\/p>/);
 });
@@ -4232,4 +4232,298 @@ test('real build: the page links each size\'s backup image, and the link opens t
 
 test('demo/index.html names no image: the image links come from the manifest', () => {
   assert.doesNotMatch(read(HTML_FILE), /\.png\b|backup\//);
+});
+
+// --- lifecycle timing log (milestone 3, feature 11) --------------------------------------------
+// The banner records Banner.timings ([{ step, ms }], ms from performance.now()); the page lists them
+// in #timings (inside #problems) as "Enabler ready 1.42 s". Pure: Demo.formatSeconds, TIMING_LABELS,
+// timingRows, readTimings. Demo.createTimingLog(env) polls the frame until 'complete' or 15 s; the
+// controller's env.onReplay(frame, state) lets Demo.start re-watch after a replay in place.
+
+const TIMING_LABELS = {
+  start: 'Banner scripts running',
+  init: 'Enabler ready',
+  pageLoaded: 'Page loaded',
+  visible: 'Banner visible',
+  'image-load': 'Image loaded',
+  'image-error': 'Image failed, fallback shown',
+  'image-timeout': 'Image timed out, fallback shown',
+  revealed: 'Banner revealed',
+  complete: 'Animation finished',
+  replay: 'Replay started',
+};
+const TIMINGS_WAIT = 'Waiting for the banner…';
+const TIMINGS_TIMEOUT = 'The banner did not report its timeline.';
+const FULL_TIMINGS = [
+  { step: 'start', ms: 312.4 },
+  { step: 'init', ms: 1420 },
+  { step: 'pageLoaded', ms: 1426 },
+  { step: 'visible', ms: 1431 },
+  { step: 'image-load', ms: 1610 },
+  { step: 'revealed', ms: 1611 },
+  { step: 'complete', ms: 7212 },
+];
+
+// A same-origin banner window with these timings (copied, so later pushes are the test's own).
+function timedWindow(timings) {
+  // Revealed (#banner is-ready), so the problem list and the feed table stop polling in Demo.start tests.
+  const win = {
+    replays: 0,
+    Banner: { offerProblems: [], fitProblems: [], timings: timings.slice() },
+    document: { getElementById(id) { return id === 'banner' ? bannerRoot('banner is-ready') : null; } },
+  };
+  win.Banner.replay = function () {
+    win.replays += 1;
+    return true;
+  };
+  return win;
+}
+
+function timingView(page) {
+  const items = page.doc.getElementById('timings-list').children;
+  return items.map((li) => {
+    const spans = li.children;
+    if (li.getAttribute('class') === 'timing') {
+      assert.equal(spans.length, 2, 'a row holds a label and a time');
+      assert.equal(spans[0].tagName, 'SPAN');
+      assert.equal(spans[0].getAttribute('class'), 'timing-label');
+      assert.equal(spans[1].getAttribute('class'), 'timing-time');
+      return [spans[0].textContent, spans[1].textContent];
+    }
+    assert.equal(li.getAttribute('class'), 'timing-wait');
+    return li.textContent;
+  });
+}
+
+function startWithTimings(search = '') {
+  const context = load();
+  const page = fakePage(PAGE_URL + search);
+  const timers = fakeTimers();
+  const log = context.Demo.createTimingLog({ document: page.doc, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  return { Demo: context.Demo, log, timers, ...page };
+}
+
+test('timings: formatSeconds gives seconds with two decimals, and nothing for anything else', () => {
+  const { Demo } = load();
+  assert.equal(Demo.formatSeconds(1420), '1.42 s');
+  assert.equal(Demo.formatSeconds(0), '0.00 s');
+  assert.equal(Demo.formatSeconds(12346), '12.35 s');
+  assert.equal(Demo.formatSeconds(7212), '7.21 s');
+  for (const bad of [NaN, Infinity, -Infinity, -1, null, undefined, '1420', {}, [], true]) {
+    assert.equal(Demo.formatSeconds(bad), '', String(bad));
+  }
+});
+
+test('timings: the labels table and the not-measured text', () => {
+  const { Demo } = load();
+  assert.deepEqual(plain(Demo.TIMING_LABELS), TIMING_LABELS);
+  assert.equal(Demo.NOT_MEASURED_TEXT, 'not measured');
+});
+
+test('timings: timingRows maps known steps to labels and times, in order, skipping the rest', () => {
+  const { Demo } = load();
+  assert.deepEqual(plain(Demo.timingRows(FULL_TIMINGS)), [
+    { step: 'start', label: 'Banner scripts running', time: '0.31 s' },
+    { step: 'init', label: 'Enabler ready', time: '1.42 s' },
+    { step: 'pageLoaded', label: 'Page loaded', time: '1.43 s' },
+    { step: 'visible', label: 'Banner visible', time: '1.43 s' },
+    { step: 'image-load', label: 'Image loaded', time: '1.61 s' },
+    { step: 'revealed', label: 'Banner revealed', time: '1.61 s' },
+    { step: 'complete', label: 'Animation finished', time: '7.21 s' },
+  ]);
+  const throwing = {};
+  Object.defineProperty(throwing, 'step', { get() { throw new Error('boom'); } });
+  assert.deepEqual(plain(Demo.timingRows([
+    null, 3, 'init', { step: 'nope', ms: 1 }, { step: 'toString', ms: 1 }, { ms: 5 }, throwing,
+    { step: 'image-error', ms: null }, { step: 'image-timeout', ms: NaN }, { step: 'replay', ms: 9000 },
+  ])), [
+    { step: 'image-error', label: 'Image failed, fallback shown', time: 'not measured' },
+    { step: 'image-timeout', label: 'Image timed out, fallback shown', time: 'not measured' },
+    { step: 'replay', label: 'Replay started', time: '9.00 s' },
+  ]);
+  for (const bad of [undefined, null, {}, 'start', 7]) assert.deepEqual(plain(Demo.timingRows(bad)), []);
+});
+
+test('timings: readTimings copies Banner.timings from a readable window, else null', () => {
+  const { Demo } = load();
+  const win = timedWindow(FULL_TIMINGS);
+  const copy = Demo.readTimings(win);
+  assert.deepEqual(plain(copy), FULL_TIMINGS);
+  assert.notEqual(copy, win.Banner.timings, 'a new array');
+  win.Banner.timings.push({ step: 'replay', ms: 1 });
+  assert.equal(copy.length, FULL_TIMINGS.length);
+  for (const bad of [null, undefined, {}, { Banner: {} }, { Banner: { timings: 'x' } }, crossOriginWindow()]) {
+    assert.equal(Demo.readTimings(bad), null);
+  }
+  assert.deepEqual(plain(Demo.readTimings(timedWindow([]))), []);
+});
+
+test('timings: the markup has #timings inside #problems, after the problem list, with no controls', () => {
+  const page = fakePage();
+  const problems = page.doc.getElementById('problems');
+  const box = page.doc.getElementById('timings');
+  assert.ok(box, '#timings exists');
+  assert.equal(box.parentNode, problems, 'inside #problems');
+  const kids = problems.children;
+  assert.ok(kids.indexOf(box) > kids.indexOf(page.doc.getElementById('problems-list')), 'after the problem list');
+  assert.equal(box.hidden, true, 'hidden until the script runs');
+  const heading = box.children.find((el) => el.tagName === 'H3');
+  assert.equal(heading.textContent.trim(), 'Banner timeline');
+  const note = box.children.find((el) => el.getAttribute('class') === 'timings-note');
+  assert.match(note.textContent, /Measured in this browser/);
+  const list = page.doc.getElementById('timings-list');
+  assert.equal(list.tagName, 'OL');
+  assert.equal(list.parentNode, box);
+  const walkTree = (node, out) => {
+    if (node.nodeType === 1) {
+      out.push(node.tagName);
+      for (const c of node.childNodes) walkTree(c, out);
+    }
+    return out;
+  };
+  const tags = walkTree(box, []);
+  for (const tag of ['BUTTON', 'A', 'INPUT', 'SELECT']) assert.equal(tags.includes(tag), false, `no ${tag} in #timings`);
+});
+
+test('timings: createTimingLog needs #timings and #timings-list, shows the box and the waiting line', () => {
+  const page = startWithTimings();
+  assert.equal(page.doc.getElementById('timings').hidden, false);
+  assert.deepEqual(timingView(page), [TIMINGS_WAIT]);
+  assert.equal(page.timers.pending(), 0, 'no polling before watch');
+  for (const id of ['timings', 'timings-list']) {
+    const { Demo } = load();
+    const p = fakePage();
+    const el = p.doc.getElementById(id);
+    el.parentNode.removeChild(el);
+    assert.throws(() => Demo.createTimingLog({ document: p.doc, setTimeout() {}, clearTimeout() {} }),
+      (err) => err.name === 'TypeError' && err.message.includes('#' + id));
+  }
+});
+
+test('timings: watch fills the list as the banner records, and stops at Animation finished', () => {
+  const page = startWithTimings();
+  const frame = page.doc.createElement('iframe');
+  page.doc.body.appendChild(frame);
+  const watch = page.log.watch; // detached, as an onFrame callback calls it
+  watch(frame);
+  assert.deepEqual(timingView(page), [TIMINGS_WAIT]);
+  page.timers.advance(250);
+  assert.deepEqual(timingView(page), [TIMINGS_WAIT], 'no window yet');
+  frame.win = timedWindow(FULL_TIMINGS.slice(0, 2));
+  page.timers.advance(250);
+  assert.deepEqual(timingView(page), [['Banner scripts running', '0.31 s'], ['Enabler ready', '1.42 s']]);
+  frame.win.Banner.timings.push(...FULL_TIMINGS.slice(2, 6));
+  page.timers.advance(250);
+  assert.equal(timingView(page).length, 6);
+  assert.equal(page.timers.pending(), 1, 'still polling before complete');
+  frame.win.Banner.timings.push(FULL_TIMINGS[6]);
+  page.timers.advance(250);
+  assert.deepEqual(timingView(page).at(-1), ['Animation finished', '7.21 s']);
+  assert.equal(page.timers.pending(), 0, 'stopped at complete');
+});
+
+test('timings: a newer watch drops the older one; a finished frame shows at once', () => {
+  const page = startWithTimings();
+  const a = page.doc.createElement('iframe');
+  const b = page.doc.createElement('iframe');
+  page.doc.body.appendChild(a);
+  page.doc.body.appendChild(b);
+  page.log.watch(a);
+  page.log.watch(b);
+  a.win = timedWindow(FULL_TIMINGS);
+  page.timers.advance(1000);
+  assert.deepEqual(timingView(page), [TIMINGS_WAIT], 'a is stale');
+  assert.equal(page.timers.pending(), 1, 'one poll running');
+  page.log.watch(a);
+  assert.equal(timingView(page).length, 7, 'a frame that is done is shown with no timer');
+  assert.equal(page.timers.pending(), 0);
+});
+
+test('timings: after 15 s with no timings the list says so; rows already shown stay', () => {
+  const page = startWithTimings();
+  const frame = page.doc.createElement('iframe');
+  page.doc.body.appendChild(frame);
+  page.log.watch(frame);
+  page.timers.advance(14999);
+  assert.deepEqual(timingView(page), [TIMINGS_WAIT]);
+  page.timers.advance(1);
+  assert.deepEqual(timingView(page), [TIMINGS_TIMEOUT]);
+  assert.equal(page.timers.pending(), 0);
+
+  const page2 = startWithTimings();
+  const f2 = page2.doc.createElement('iframe');
+  page2.doc.body.appendChild(f2);
+  f2.win = timedWindow(FULL_TIMINGS.slice(0, 6)); // no GSAP: no complete step
+  page2.log.watch(f2);
+  page2.timers.advance(20000);
+  assert.equal(timingView(page2).length, 6, 'rows kept');
+  assert.deepEqual(timingView(page2).at(-1), ['Banner revealed', '1.61 s']);
+  assert.equal(page2.timers.pending(), 0, 'stopped');
+});
+
+test('timings: the controller calls onReplay after a replay in place, not on a reload', () => {
+  const context = load();
+  const page = fakePage(PAGE_URL, { ready: true });
+  const replays = [];
+  const frames = [];
+  const controller = context.Demo.createController({
+    document: page.doc, history: page.history, location: page.location, sizes: SIZES,
+    onFrame(frame) { frames.push(frame); },
+    onReplay(frame, state) { replays.push({ frame, state: plain(state) }); },
+  });
+  frameOf(page).win = bannerWindow(true);
+  page.doc.getElementById('replay-button').click();
+  assert.equal(replays.length, 1);
+  assert.equal(replays[0].frame, frameOf(page));
+  assert.deepEqual(replays[0].state, plain(controller.getState()));
+  button(page, 'location-switch', 'London').click(); // the selected one: a replay in place
+  assert.equal(replays.length, 2);
+  const framesBefore = frames.length;
+  frameOf(page).win = bannerWindow(false); // cannot replay: reloads
+  page.doc.getElementById('replay-button').click();
+  assert.equal(replays.length, 2, 'no onReplay for a reload');
+  assert.equal(frames.length, framesBefore + 1, 'the reload goes through onFrame');
+});
+
+test('Demo.start: the timing log resets and refills on a switch and on Replay', () => {
+  const page = fakePage(PAGE_URL);
+  const timers = fakeTimers();
+  const { manifestSource } = require(path.join(ROOT, 'build', 'build.js'));
+  const context = vm.createContext({ document: page.doc, history: page.history, location: page.location, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  vm.runInContext(manifestSource(SIZES), context);
+  vm.runInContext(read(SCRIPT_FILE), context, { filename: SCRIPT_FILE });
+  assert.equal(page.doc.getElementById('timings').hidden, false);
+  assert.deepEqual(timingView(page), [TIMINGS_WAIT]);
+  frameOf(page).win = timedWindow(FULL_TIMINGS);
+  timers.advance(250);
+  assert.equal(timingView(page).length, 7);
+
+  button(page, 'location-switch', 'Berlin').click();
+  assert.deepEqual(timingView(page), [TIMINGS_WAIT], 'a new frame resets the list');
+  const win = timedWindow(FULL_TIMINGS);
+  frameOf(page).win = win;
+  timers.advance(250);
+  assert.equal(timingView(page).length, 7);
+
+  // The real banner cuts back to revealed and records replay when Banner.replay() runs.
+  win.Banner.replay = function () {
+    win.Banner.timings.splice(6);
+    win.Banner.timings.push({ step: 'replay', ms: 20000 });
+    return true;
+  };
+  page.doc.getElementById('replay-button').click();
+  assert.deepEqual(timingView(page).slice(-2), [['Banner revealed', '1.61 s'], ['Replay started', '20.00 s']], 'shown at once on replay');
+  assert.equal(timers.pending(), 1, 'polling again until complete');
+  win.Banner.timings.push({ step: 'complete', ms: 25600 });
+  timers.advance(250);
+  assert.deepEqual(timingView(page).at(-1), ['Animation finished', '25.60 s']);
+  assert.deepEqual(Object.keys(context).sort(), ['Demo', 'DemoManifest', 'clearTimeout', 'document', 'history', 'location', 'setTimeout']);
+});
+
+test('timings: demo.css styles the log without a new media block or order', () => {
+  const css = read(STYLE_FILE);
+  for (const sel of ['.timings', '.timings-list', '.timing', '.timing-time']) {
+    assert.match(css, new RegExp('(^|\\n|,)\\s*' + sel.replace('.', '\\.') + '\\s*[,{]'), `${sel} has a rule`);
+  }
+  assert.equal((css.match(/@media/g) || []).length, 1);
 });

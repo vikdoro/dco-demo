@@ -13,22 +13,26 @@
 // The page's controls (feature 3):
 //   Demo.sizeDimensions(size)           { width, height } for '<w>x<h>', else null (pure)
 //   Demo.describeState(state, sizes)    'Berlin, 728x90', 'broken row, 728x90' (+ ', <image label>') (pure)
-//   Demo.createController(env)          wires the page: env = { document, history, location, sizes, onFrame };
+//   Demo.createController(env)          wires the page: env = { document, history, location, sizes, onFrame, onReplay };
 //                                       renders the switches, loads each state in a fresh iframe, writes the
 //                                       address with history.replaceState, replays; returns
 //                                       { getState, setState, replay, getFrame }. Reads only env. The optional
 //                                       env.onFrame(frame, state) is called once for every banner iframe that
 //                                       comes into use (the landing one, or each load), with a copy of the state
-//                                       it was loaded for; not for a replay in place.
+//                                       it was loaded for; not for a replay in place. The optional
+//                                       env.onReplay(frame, state) is called once after each replay in place
+//                                       (Banner.replay() returned true), with the same frame and a copy of the
+//                                       state; not when replay falls back to a reload.
 //                                       The controller also renders the Broken row toggle (Demo.BROKEN_LABEL)
 //                                       into #row-switch: a click flips state.broken. The Image group
 //                                       (#image-switch) gets one button per Demo.IMAGE_MODES entry.
 //   Demo.start()                        the only code that reads the page globals (document, history,
 //                                       location, DemoManifest, setTimeout, clearTimeout, and, only when they are
 //                                       functions, getComputedStyle and addEventListener), at call time; creates
-//                                       the feed table, the problem list, the downloads, the budget line and the fit, then the
-//                                       controller with onFrame: fit.apply(state.size), table.watch(frame) and
-//                                       problems.watch(frame, state); with addEventListener it re-fits on resize
+//                                       the feed table, the problem list, the timing log, the downloads, the budget
+//                                       line and the fit, then the controller with onFrame: fit.apply(state.size),
+//                                       table.watch(frame), problems.watch(frame, state) and timing.watch(frame), and
+//                                       onReplay: timing.watch(frame); with addEventListener it re-fits on resize
 //                                       and orientationchange (no debounce)
 //   the last statement of this file calls Demo.start() when the page has #demo-controls and keeps the
 //   result in Demo.controller
@@ -57,6 +61,17 @@
 //                                       which polls like the feed table (one private shared poller) and lists
 //                                       the lines; a newer watch drops an older one. watch(frame, state) also
 //                                       notes whether state.image is a non-default (simulated) image mode
+// The timing log "Banner timeline" (feature 11), when the banner saw each step of its lifecycle:
+//   Demo.TIMING_LABELS                  step of Banner.timings -> label
+//   Demo.NOT_MEASURED_TEXT              the time of a step without a usable number
+//   Demo.formatSeconds(ms)              '1.42 s' for a finite number >= 0, else '' (pure)
+//   Demo.timingRows(timings)            new { step, label, time } rows in input order; unknown or unreadable
+//                                       entries are skipped, never throws (pure)
+//   Demo.readTimings(win)               a copy of a banner window's Banner.timings as { step, ms }, else null;
+//                                       reads win only
+//   Demo.createTimingLog(env)           env = { document, setTimeout, clearTimeout }; returns { watch(frame) },
+//                                       which shows the waiting line and lists the rows as the banner records
+//                                       them, until 'complete' or FEED_TIMEOUT_MS; a newer watch drops an older one
 // Weights and downloads (feature 8), from the build manifest's bytes and zip entries:
 //   Demo.KB                             1000 bytes: the one KB the weight labels (and the budget line) use
 //   Demo.formatWeight(bytes)            '19.0 KB' (rounded up to one decimal) for a whole number of bytes, else '' (pure)
@@ -144,6 +159,20 @@ Demo.PROBLEM_FIELDS = [ // offer key -> label; dropped = what the banner does wh
 Demo.PROBLEM_VALUE_MAX = 40;
 Demo.NO_PROBLEMS_TEXT = 'No problems: the row is complete, the image loaded and every text fits.';
 Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fail on purpose (simulated), so the banner is shown without it.';
+
+Demo.TIMING_LABELS = { // step of Banner.timings -> label
+  'start': 'Banner scripts running',
+  'init': 'Enabler ready',
+  'pageLoaded': 'Page loaded',
+  'visible': 'Banner visible',
+  'image-load': 'Image loaded',
+  'image-error': 'Image failed, fallback shown',
+  'image-timeout': 'Image timed out, fallback shown',
+  'revealed': 'Banner revealed',
+  'complete': 'Animation finished',
+  'replay': 'Replay started'
+};
+Demo.NOT_MEASURED_TEXT = 'not measured';
 
 (function () {
   var hasOwn = Object.prototype.hasOwnProperty;
@@ -894,6 +923,154 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
     return { watch: watch };
   };
 
+  // The timing log (feature 11).
+
+  // Seconds with two decimals ('1.42 s') for a finite number of milliseconds >= 0, else ''.
+  Demo.formatSeconds = function (ms) {
+    if (typeof ms !== 'number' || !isFinite(ms) || ms < 0) {
+      return '';
+    }
+    return (ms / 1000).toFixed(2) + ' s';
+  };
+
+  // One new { step, label, time } per usable entry, in input order. Skips non-objects, unknown steps and
+  // entries that throw. [] when timings is not an array. Never throws.
+  Demo.timingRows = function (timings) {
+    var rows = [];
+    var length;
+    try {
+      if (!Array.isArray(timings)) {
+        return rows;
+      }
+      length = timings.length;
+    } catch (e) {
+      return rows;
+    }
+    for (var i = 0; i < length; i++) {
+      try {
+        var entry = timings[i];
+        if (entry === null || typeof entry !== 'object') {
+          continue;
+        }
+        var step = entry.step;
+        if (typeof step !== 'string' || !hasOwn.call(Demo.TIMING_LABELS, step)) {
+          continue;
+        }
+        var time = Demo.formatSeconds(entry.ms);
+        rows.push({ step: step, label: Demo.TIMING_LABELS[step], time: time === '' ? Demo.NOT_MEASURED_TEXT : time });
+      } catch (e) {
+        continue;
+      }
+    }
+    return rows;
+  };
+
+  // A new array of { step, ms } copied from the banner window's Banner.timings, or null when there is none
+  // or the window cannot be read. An entry that cannot be read is left out. Reads win only.
+  Demo.readTimings = function (win) {
+    try {
+      if (!win || !win.Banner || !Array.isArray(win.Banner.timings)) {
+        return null;
+      }
+      var timings = win.Banner.timings;
+      var copy = [];
+      for (var i = 0; i < timings.length; i++) {
+        try {
+          var entry = timings[i];
+          if (entry !== null && typeof entry === 'object') {
+            copy.push({ step: entry.step, ms: entry.ms });
+          }
+        } catch (e) {
+          continue;
+        }
+      }
+      return copy;
+    } catch (e) {
+      return null;
+    }
+  };
+
+  var TIMING_IDS = ['timings', 'timings-list'];
+  var TIMINGS_WAIT_TEXT = 'Waiting for the banner…';
+
+  // The timing log. env = { document, setTimeout, clearTimeout }; everything goes through env. Throws a
+  // TypeError naming the id of a missing element. Returns { watch(frame) }: watch shows the waiting line,
+  // then polls the frame and lists the steps recorded so far, until the animation has finished.
+  Demo.createTimingLog = function (env) {
+    var doc = env.document;
+    var els = {};
+    for (var i = 0; i < TIMING_IDS.length; i++) {
+      els[TIMING_IDS[i]] = doc.getElementById(TIMING_IDS[i]);
+      if (els[TIMING_IDS[i]] === null || els[TIMING_IDS[i]] === undefined) {
+        throw new TypeError('the demo page has no #' + TIMING_IDS[i]);
+      }
+    }
+    var list = els['timings-list'];
+    var shownKey = ''; // the steps and times in the list, '' while it holds a message
+
+    function showMessage(text) {
+      shownKey = '';
+      emptyElement(list);
+      var li = doc.createElement('li');
+      li.setAttribute('class', 'timing-wait');
+      li.textContent = text;
+      list.appendChild(li);
+    }
+
+    function addSpan(li, cls, text) {
+      var span = doc.createElement('span');
+      span.setAttribute('class', cls);
+      span.textContent = text;
+      li.appendChild(span);
+    }
+
+    // Re-renders only when a step or a time differs from what is shown.
+    function showRows(rows) {
+      var key = '';
+      var k;
+      for (k = 0; k < rows.length; k++) {
+        key += rows[k].step + '=' + rows[k].time + ';';
+      }
+      if (key === shownKey) {
+        return;
+      }
+      shownKey = key;
+      emptyElement(list);
+      for (k = 0; k < rows.length; k++) {
+        var li = doc.createElement('li');
+        li.setAttribute('class', 'timing');
+        addSpan(li, 'timing-label', rows[k].label);
+        addSpan(li, 'timing-time', rows[k].time);
+        list.appendChild(li);
+      }
+    }
+
+    // The poller stops at the first non-null read, so read shows the rows as they come and only
+    // answers once the last step is 'complete'.
+    var poll = framePoller(env, function (win) {
+      var rows = Demo.timingRows(Demo.readTimings(win));
+      if (rows.length === 0) {
+        return null;
+      }
+      showRows(rows);
+      return rows[rows.length - 1].step === 'complete' ? rows : null;
+    }, function () {}, function () {
+      if (shownKey === '') {
+        showMessage('The banner did not report its timeline.');
+      }
+    });
+
+    function watch(frame) {
+      showMessage(TIMINGS_WAIT_TEXT);
+      poll(frame);
+    }
+
+    showMessage(TIMINGS_WAIT_TEXT);
+    els['timings'].hidden = false;
+
+    return { watch: watch };
+  };
+
   var ELEMENT_IDS = ['banner-frame', 'demo-controls', 'location-switch', 'row-switch', 'image-switch', 'size-switch', 'replay-button', 'demo-status', 'size-note'];
 
   // Wires the page. env = { document, history, location, sizes }; everything the page does goes
@@ -904,6 +1081,7 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
     var loc = env.location;
     var sizes = env.sizes;
     var onFrame = typeof env.onFrame === 'function' ? env.onFrame : null;
+    var onReplay = typeof env.onReplay === 'function' ? env.onReplay : null;
     var sizeInfo = Array.isArray(env.sizeInfo) ? env.sizeInfo : [];
     var els = {};
     var i;
@@ -967,6 +1145,8 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
       }
       if (result === 'reloaded') {
         load();
+      } else if (onReplay !== null) {
+        onReplay(frame, copyState());
       }
       setStatus('Replaying');
       return result;
@@ -1227,6 +1407,7 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
     var info = Demo.sizeInfo(manifest);
     var table = Demo.createFeedTable(timerEnv);
     var problems = Demo.createProblemList(timerEnv);
+    var timing = Demo.createTimingLog(timerEnv);
     Demo.createDownloads({ document: document, sizeInfo: info });
     Demo.showBudget({ document: document, budget: Demo.manifestBudget(manifest), sizeInfo: info });
     var fit = Demo.createFit({
@@ -1257,6 +1438,10 @@ Demo.SIMULATED_IMAGE_TEXT = 'The image did not load because the demo made it fai
         fit.apply(state.size);
         table.watch(frame);
         problems.watch(frame, state);
+        timing.watch(frame);
+      },
+      onReplay: function (frame) {
+        timing.watch(frame);
       }
     });
   };

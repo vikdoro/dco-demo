@@ -15,7 +15,7 @@ const indexFile = (size) => path.join(ROOT, 'src', 'sizes', size, 'index.html');
 const INDEX_FILE = indexFile('300x250');
 const MAIN_FILE = path.join(SHARED, 'main.js');
 const SCRIPTS = ['row.js', 'feed.js', 'offer.js', 'validate.js', 'startup.js', 'bind.js', 'fit.js', 'exit.js', 'preload.js', 'animate.js', 'main.js'];
-const BROWSER_GLOBALS = ['window', 'location', 'document', 'studio', 'Enabler', 'Image', 'setTimeout', 'clearTimeout', 'gsap'];
+const BROWSER_GLOBALS = ['window', 'location', 'document', 'studio', 'Enabler', 'Image', 'setTimeout', 'clearTimeout', 'gsap', 'performance'];
 
 const EVENTS = {
   INIT: 'test:studio-init',
@@ -295,6 +295,14 @@ function fakeGsap(root) {
       return this;
     };
   }
+  // eventCallback(type, fn): GSAP 3's way to set onComplete on an existing timeline (feature 3.11).
+  Timeline.prototype.eventCallback = function (type, fn) {
+    if (!(this instanceof Timeline)) throw new TypeError('Illegal invocation: Timeline.eventCallback');
+    this.calls.push(['eventCallback', type, fn]);
+    this.callbacks = this.callbacks || {};
+    this.callbacks[type] = fn;
+    return this;
+  };
   const gsap = {
     timeline() {
       const tl = new Timeline();
@@ -322,6 +330,7 @@ function feedRow(search = '') {
 // options.console: a console stand-in (none by default, like an old browser without one).
 // options.search: the page's location.search ('' or '?'-prefixed, still encoded); window is the global.
 // options.size: whose index.html the fake DOM is built from (default 300x250).
+// options.performance: a performance stand-in (none by default).
 function loadBanner(initial, options = {}) {
   const dom = fakeDocumentFromIndex(options.size);
   const images = fakeImages();
@@ -338,6 +347,7 @@ function loadBanner(initial, options = {}) {
   context.window = context;
   if (options.gsap !== false) context.gsap = g.gsap;
   if (options.console) context.console = options.console;
+  if (options.performance) context.performance = options.performance;
   const fake = fakeEnabler(context, initial);
   context.Enabler = fake.Enabler;
   for (const name of SCRIPTS) {
@@ -981,3 +991,125 @@ for (const size of SIZES) {
     });
   }
 }
+
+// --- lifecycle timing log (milestone 3, feature 11) ---------------------------------------------
+// Banner.timings: [{ step, ms }] with ms from performance.now(). main.js adds 'image-<reason>' and
+// 'revealed'; animate.js adds 'complete' (GSAP onComplete, set with eventCallback) and, on replay,
+// cuts the list back to 'revealed' and adds 'replay'.
+
+function fakeClock(start = 0) {
+  const clock = { now: start };
+  function Performance() {}
+  Performance.prototype.now = function () {
+    if (!(this instanceof Performance)) throw new TypeError('Illegal invocation');
+    return clock.now;
+  };
+  return { performance: new Performance(), clock };
+}
+
+function timingsOf(b) {
+  return JSON.parse(JSON.stringify(b.context.Banner.timings));
+}
+
+function completeTimeline(b, index = 0) {
+  const tl = b.timelines[index];
+  assert.ok(tl.callbacks && typeof tl.callbacks.onComplete === 'function', 'onComplete is set with eventCallback');
+  tl.callbacks.onComplete();
+}
+
+test('timings: a normal start records every step in order with performance.now()', () => {
+  const t = fakeClock(300);
+  const b = loadBanner(undefined, { performance: t.performance });
+  t.clock.now = 1420; b.fire(EVENTS.INIT);
+  t.clock.now = 1450; b.fire(EVENTS.PAGE_LOADED);
+  t.clock.now = 1460; b.fire(EVENTS.VISIBLE);
+  t.clock.now = 1610; fireImage(b, 'load');
+  assert.deepEqual(timingsOf(b), [
+    { step: 'start', ms: 300 },
+    { step: 'init', ms: 1420 },
+    { step: 'pageLoaded', ms: 1450 },
+    { step: 'visible', ms: 1460 },
+    { step: 'image-load', ms: 1610 },
+    { step: 'revealed', ms: 1610 },
+  ]);
+  t.clock.now = 7210;
+  completeTimeline(b);
+  assert.deepEqual(timingsOf(b).at(-1), { step: 'complete', ms: 7210 });
+  assert.equal(b.root.classAdds, 1, 'still revealed once');
+});
+
+test('timings: revealed is recorded after is-ready and before the timeline is built', () => {
+  const b = loadBanner();
+  startAll(b);
+  let seen = null;
+  const timeline = b.context.gsap.timeline;
+  b.context.gsap.timeline = function () {
+    seen = timingsOf(b).map((x) => x.step);
+    return timeline.apply(this, arguments);
+  };
+  fireImage(b, 'load');
+  assert.deepEqual(seen.slice(-2), ['image-load', 'revealed']);
+  assert.equal(b.root.classList.contains('is-ready'), true);
+});
+
+test('timings: an image error or timeout records image-error or image-timeout, then revealed', () => {
+  const e = loadBanner();
+  startAll(e);
+  fireImage(e, 'error');
+  assert.deepEqual(timingsOf(e).slice(-2).map((x) => x.step), ['image-error', 'revealed']);
+  const t = loadBanner();
+  startAll(t);
+  t.timers.tick(3000);
+  assert.deepEqual(timingsOf(t).slice(-2).map((x) => x.step), ['image-timeout', 'revealed']);
+  fireImage(t, 'load');
+  assert.equal(timingsOf(t).filter((x) => x.step.startsWith('image-')).length, 1, 'one image step');
+});
+
+test('timings: replay cuts back to revealed, records replay, and complete again at the end', () => {
+  const t = fakeClock(0);
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: true }, { performance: t.performance });
+  t.clock.now = 200; fireImage(b, 'load');
+  t.clock.now = 5800; completeTimeline(b);
+  t.clock.now = 9000;
+  assert.equal(b.context.Banner.replay(), true);
+  const tl = b.timelines[0];
+  assert.equal(tl.calls.at(-1)[0], 'restart', 'the timeline still restarts');
+  assert.deepEqual(timingsOf(b).slice(-2), [{ step: 'revealed', ms: 200 }, { step: 'replay', ms: 9000 }]);
+  t.clock.now = 9500;
+  assert.equal(b.context.Banner.replay(), true, 'replay before the end');
+  t.clock.now = 15100; completeTimeline(b);
+  assert.deepEqual(timingsOf(b).map((x) => x.step), ['start', 'init', 'pageLoaded', 'visible', 'image-load', 'revealed', 'replay', 'complete']);
+  assert.deepEqual(timingsOf(b).slice(-2), [{ step: 'replay', ms: 9500 }, { step: 'complete', ms: 15100 }]);
+});
+
+test('timings: without GSAP there is no complete step and replay records nothing', () => {
+  const b = loadBanner(undefined, { gsap: false });
+  startAll(b);
+  fireImage(b, 'load');
+  const before = timingsOf(b);
+  assert.equal(before.at(-1).step, 'revealed');
+  assert.equal(b.context.Banner.replay(), false);
+  assert.deepEqual(timingsOf(b), before);
+});
+
+test('timings: without performance every ms is null and the banner works as before', () => {
+  const b = loadBanner();
+  startAll(b);
+  fireImage(b, 'load');
+  assert.equal(b.root.classList.contains('is-ready'), true);
+  const all = timingsOf(b);
+  assert.deepEqual(all.map((x) => x.step), ['start', 'init', 'pageLoaded', 'visible', 'image-load', 'revealed']);
+  for (const x of all) assert.equal(x.ms, null);
+});
+
+test('timings: nothing is logged to the console for a clean row', () => {
+  const calls = [];
+  const consoleStub = {};
+  for (const name of ['log', 'info', 'warn', 'error', 'debug', 'time', 'timeEnd']) consoleStub[name] = (...a) => calls.push([name, ...a]);
+  const b = loadBanner(undefined, { console: consoleStub, performance: fakeClock(1).performance });
+  startAll(b);
+  fireImage(b, 'load');
+  completeTimeline(b);
+  b.context.Banner.replay();
+  assert.deepEqual(calls, []);
+});

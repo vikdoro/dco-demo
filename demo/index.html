@@ -47,6 +47,11 @@
       <h2 id="problems-heading">What the banner fixed</h2>
       <p class="problems-note">The banner checks the feed row before showing it and replaces or leaves out anything it cannot use. Live, these notes go only to the browser console.</p>
       <ul id="problems-list" class="problems-list" aria-live="polite"></ul>
+      <div id="timings" class="timings" hidden>
+        <h3 id="timings-heading">Banner timeline</h3>
+        <p class="timings-note">Measured in this browser just now, in seconds since the banner's frame started loading. Off the ad server the Enabler runs in its local test mode, which waits on purpose: 1 s before Enabler ready, 1 s more before Page loaded and 0.5 s more before Banner visible. Live times depend on the device, the network and the ad server.</p>
+        <ol id="timings-list" class="timings-list" aria-labelledby="timings-heading"></ol>
+      </div>
     </section>
     <section id="feed-row" class="feed" aria-label="Feed row" hidden>
       <p class="feed-note">In Studio the ad server picks this feed row for each viewer; here the viewer-location switch stands in for it.</p>

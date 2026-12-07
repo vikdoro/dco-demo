@@ -21,11 +21,13 @@ var Banner = Banner || {};
       console.warn('Vela Air banner: text does not fit', Banner.fitProblems);
     }
     Banner.attachExit(root, offer.exitUrl);
-    Banner.preloadImage(offer.imageUrl, Banner.IMAGE_TIMEOUT_MS, function (ok) {
+    Banner.preloadImage(offer.imageUrl, Banner.IMAGE_TIMEOUT_MS, function (ok, reason) {
+      Banner.mark('image-' + reason);
       if (!ok) {
         root.classList.add('no-image');
       }
       root.classList.add('is-ready');
+      Banner.mark('revealed');
       Banner.animate(root);
     });
   });

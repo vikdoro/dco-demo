@@ -1,5 +1,6 @@
 // Runs the banner's start code once Studio's Enabler is initialised, the host
 // page has loaded (polite loading) and the banner is visible, in that order.
+// Also owns the lifecycle timing log: Banner.timings, filled by Banner.mark(step).
 var Banner = Banner || {};
 
 (function () {
@@ -13,14 +14,31 @@ var Banner = Banner || {};
     return isObject(value) || typeof value === 'function';
   }
 
-  // Calls next() once: now if isReady() is true, otherwise when the event fires.
-  function waitFor(isReady, eventType, next) {
+  // { step, ms } in the order recorded, for the demo page.
+  Banner.timings = [];
+
+  // Records step at performance.now(), or with ms null when there is no usable clock. Never throws.
+  Banner.mark = function (step) {
+    var ms = null;
+    try {
+      if (typeof performance !== 'undefined' && performance && typeof performance.now === 'function') {
+        ms = performance.now(); // a method call: a detached now() throws "Illegal invocation"
+      }
+    } catch (e) {
+      ms = null;
+    }
+    Banner.timings.push({ step: step, ms: ms });
+  };
+
+  // Calls next() once: now if isReady() is true, otherwise when the event fires. Records step first.
+  function waitFor(isReady, eventType, step, next) {
     var done = false;
     function proceed() {
       if (done) {
         return;
       }
       done = true;
+      Banner.mark(step);
       next();
     }
     if (isReady()) {
@@ -47,12 +65,14 @@ var Banner = Banner || {};
     }
     var events = studio.events.StudioEvent;
 
-    waitFor(function () { return Enabler.isInitialized(); }, events.INIT, function () {
-      waitFor(function () { return Enabler.isPageLoaded(); }, events.PAGE_LOADED, function () {
-        waitFor(function () { return Enabler.isVisible(); }, events.VISIBLE, function () {
+    waitFor(function () { return Enabler.isInitialized(); }, events.INIT, 'init', function () {
+      waitFor(function () { return Enabler.isPageLoaded(); }, events.PAGE_LOADED, 'pageLoaded', function () {
+        waitFor(function () { return Enabler.isVisible(); }, events.VISIBLE, 'visible', function () {
           callback();
         });
       });
     });
   };
+
+  Banner.mark('start');
 })();

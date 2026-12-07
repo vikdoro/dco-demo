@@ -100,6 +100,13 @@ var Banner = Banner || {};
     return tl;
   };
 
+  // Adds step to the timing log. Banner.mark is startup.js's, read at call time.
+  function mark(step) {
+    if (typeof Banner.mark === 'function') {
+      Banner.mark(step);
+    }
+  }
+
   // Returns true if the animation was built, false if GSAP is missing (the banner then
   // stays in its static CSS layout, which is the end frame). gsap is read from the
   // global at call time, like Enabler in exit.js. A bad root throws a TypeError.
@@ -115,14 +122,29 @@ var Banner = Banner || {};
       current.kill();
     }
     current = Banner.buildTimeline(gsap, root, Banner.FRAMES);
+    if (typeof current.eventCallback === 'function') {
+      current.eventCallback('onComplete', function () {
+        mark('complete');
+      });
+    }
     return true;
   };
 
-  // Plays the animation again from the start. Returns false if there is none.
+  // Plays the animation again from the start. Returns false if there is none. The timing log is
+  // first cut back to its last 'revealed' entry, so replays do not make it grow.
   Banner.replay = function () {
     if (current === null) {
       return false;
     }
+    if (Array.isArray(Banner.timings)) {
+      for (var i = Banner.timings.length - 1; i >= 0; i--) {
+        if (Banner.timings[i].step === 'revealed') {
+          Banner.timings.length = i + 1;
+          break;
+        }
+      }
+    }
+    mark('replay');
     current.restart();
     return true;
   };

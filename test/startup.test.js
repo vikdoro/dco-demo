@@ -118,7 +118,14 @@ test('startup.js is a classic script with no module syntax', () => {
 test('startup.js uses StudioEvent constants, not hard-coded event names', () => {
   const source = fs.readFileSync(STARTUP_FILE, 'utf8');
   assert.match(source, /StudioEvent/);
-  assert.doesNotMatch(source, /['"](init|pageLoaded|pageloaded|visible)['"]/i);
+  // No string literal as an event type: not to addEventListener, not as waitFor's event argument.
+  // ('init', 'pageLoaded', 'visible' are allowed elsewhere: feature 11 uses them as timing step keys.)
+  assert.doesNotMatch(source, /addEventListener\s*\(\s*['"]/, 'addEventListener gets a StudioEvent constant');
+  const calls = [...source.matchAll(/\bwaitFor\(\s*function\s*\(\)\s*\{[^}]*\}\s*,\s*([^,]+),/g)];
+  assert.equal(calls.length, 3, 'three waitFor calls, each with an event argument');
+  for (const [, eventArg] of calls) {
+    assert.match(eventArg.trim(), /^events\.[A-Z_]+$/, 'waitFor\'s event argument is a StudioEvent constant');
+  }
 });
 
 test('startup.js loads with no Enabler or studio and defines only Banner', () => {
@@ -374,4 +381,87 @@ test('whenReady still throws a TypeError for a primitive StudioEvent', () => {
     assertTypeError(() => context.Banner.whenReady(() => {}), 'StudioEvent');
     assert.deepEqual(fake.calls, []);
   }
+});
+
+// --- lifecycle timing log (milestone 3, feature 11) ---------------------------------------------
+// startup.js defines Banner.timings ([{ step, ms }]) and Banner.mark(step), which reads
+// performance.now() (as a method, at call time) or records ms: null without it. It records 'start'
+// when it loads and 'init', 'pageLoaded', 'visible' when whenReady sees each condition.
+
+// A fake browser performance: now() lives on the prototype and needs it as `this`, like the real one.
+function fakePerformance(start = 0) {
+  const clock = { now: start };
+  function Performance() {}
+  Performance.prototype.now = function () {
+    if (!(this instanceof Performance)) throw new TypeError('Illegal invocation');
+    return clock.now;
+  };
+  return { performance: new Performance(), clock };
+}
+
+function steps(context) {
+  return JSON.parse(JSON.stringify(context.Banner.timings));
+}
+
+test('timings: startup.js records start with performance.now() when it loads', () => {
+  const perf = fakePerformance(412.5);
+  const context = loadStartup({ performance: perf.performance });
+  assert.ok(Array.isArray(context.Banner.timings));
+  assert.equal(typeof context.Banner.mark, 'function');
+  assert.deepEqual(steps(context), [{ step: 'start', ms: 412.5 }]);
+  assert.deepEqual(Object.keys(context).sort(), ['Banner', 'performance'], 'no new global');
+});
+
+test('timings: without a usable performance every ms is null and nothing throws', () => {
+  const throwing = { now() { throw new Error('blocked'); } };
+  for (const globals of [{}, { performance: null }, { performance: {} }, { performance: { now: 5 } }, { performance: throwing }]) {
+    let context;
+    assert.doesNotThrow(() => { context = loadStartup(globals); });
+    assert.deepEqual(steps(context), [{ step: 'start', ms: null }]);
+    assert.doesNotThrow(() => context.Banner.mark('init'));
+    assert.deepEqual(steps(context)[1], { step: 'init', ms: null });
+  }
+});
+
+test('timings: init, page load and visible are recorded when their events fire, once each', () => {
+  const perf = fakePerformance(100);
+  const fake = fakeEnabler();
+  const context = loadStartup({ Enabler: fake.Enabler, studio: fakeStudio(), performance: perf.performance });
+  context.Banner.whenReady(() => {});
+  perf.clock.now = 1420;
+  fake.fire(EVENTS.INIT);
+  perf.clock.now = 1500;
+  fake.fire(EVENTS.PAGE_LOADED);
+  perf.clock.now = 1610;
+  fake.fire(EVENTS.VISIBLE);
+  perf.clock.now = 9999;
+  fake.fire(EVENTS.VISIBLE);
+  fake.fire(EVENTS.INIT);
+  assert.deepEqual(steps(context), [
+    { step: 'start', ms: 100 },
+    { step: 'init', ms: 1420 },
+    { step: 'pageLoaded', ms: 1500 },
+    { step: 'visible', ms: 1610 },
+  ]);
+});
+
+test('timings: conditions already true are recorded when whenReady sees them', () => {
+  const perf = fakePerformance(50);
+  const fake = fakeEnabler({ initialized: true, pageLoaded: true, visible: true });
+  const context = loadStartup({ Enabler: fake.Enabler, studio: fakeStudio(), performance: perf.performance });
+  perf.clock.now = 80;
+  context.Banner.whenReady(() => {});
+  assert.deepEqual(steps(context), [
+    { step: 'start', ms: 50 },
+    { step: 'init', ms: 80 },
+    { step: 'pageLoaded', ms: 80 },
+    { step: 'visible', ms: 80 },
+  ]);
+});
+
+test('timings: a banner that never becomes visible records init and page load only', () => {
+  const fake = fakeEnabler({ initialized: true, pageLoaded: true, visible: false });
+  const context = loadStartup({ Enabler: fake.Enabler, studio: fakeStudio() });
+  context.Banner.whenReady(() => {});
+  assert.deepEqual(steps(context).map((t) => t.step), ['start', 'init', 'pageLoaded']);
 });

@@ -253,6 +253,45 @@ body {
   color: var(--muted);
 }
 
+.timings {
+  margin-top: 16px;
+}
+
+.timings h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+  line-height: 1.3;
+}
+
+.timings-note {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.timings-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.timing {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 2px 0;
+}
+
+.timing-time {
+  white-space: nowrap;
+}
+
+.timing-wait {
+  color: var(--muted);
+}
+
 .size-weight {
   align-self: center;
   margin-right: 8px;

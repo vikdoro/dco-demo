@@ -134,3 +134,15 @@ Done when:
 - The combination check at `/dev/check.html` still reports 12 combinations with no problems.
 
 Depends on: 9.
+
+## 11. Lifecycle timing log
+Status: done
+
+The banner records `performance.now()` at each lifecycle step (scripts running, Enabler ready, page loaded, visible, image loaded or fallback, revealed, animation finished, replay) on `Banner.timings`, and the demo page lists them beside the banner as "Enabler ready 1.42 s", refreshed on every switch and replay.
+
+Done when:
+- Tests show the banner records the steps in order with `performance.now()` (null and no throw without it), replay cuts back to the reveal and records again, and the demo's pure formatter, label table and row builder handle missing, unknown and non-finite values.
+- Tests show the demo list polls the iframe, stops at "Animation finished", resets on a switch and on Replay, and the reachability walk and phone order still pass.
+- In headless Chrome at desktop and 375 px the list is visible with sensible, increasing times; the combination check reports 12 combinations with no problems and the live check against local `dist/` reports 0 problems.
+
+Depends on: 5, 3.
