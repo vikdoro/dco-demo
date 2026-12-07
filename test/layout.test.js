@@ -164,14 +164,15 @@ test('every size has only an index.html and a size.css of its own', () => {
   }
 });
 
-// The markup with the per-size parts blanked: the <title> text and the fit values.
+// The markup with the per-size parts blanked: the <title> text, the ad.size meta's content and the fit values.
 function sharedMarkup(html) {
   return html
     .replace(/<title>[^<]*<\/title>/i, '<title></title>')
+    .replace(/(<meta name="ad\.size" content=)"[^"]*"/i, '$1""')
     .replace(/(data-fit-(?:min|max))="[^"]*"/g, '$1=""');
 }
 
-test('every size\'s markup equals 300x250\'s apart from its title and fit values', () => {
+test('every size\'s markup equals 300x250\'s apart from its title, ad.size content and fit values', () => {
   const base = sharedMarkup(read(indexFile('300x250')));
   for (const size of SIZES) {
     assert.equal(sharedMarkup(read(indexFile(size))), base, `${size}: same elements, classes, bindings, stylesheets and scripts as 300x250`);

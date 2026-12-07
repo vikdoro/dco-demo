@@ -63,7 +63,7 @@ Done when:
 Depends on: 3.
 
 ## 5. Spec metadata: ad.size and 1px border
-Status: todo
+Status: done
 
 Every size's page has an `ad.size` meta tag matching its dimensions and a 1px border drawn inside the banner's box.
 
