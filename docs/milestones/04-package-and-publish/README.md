@@ -99,7 +99,7 @@ Done when:
 Depends on: 3.
 
 ## 8. Google HTML5 validator run
-Status: todo
+Status: done
 
 Each size's zip is run through Google's HTML5 validator and the result is recorded in the docs. This is the first cut-line item.
 
