@@ -23,7 +23,7 @@ A fourth, deliberately broken row in the mock feed, reachable by `?row=broken`, 
 
 ### 1. `Banner.readOffer(dynamicContent)` no longer throws (`src/shared/offer.js`)
 
-Decision: **readOffer never throws.** A thrown error inside the `whenReady` callback stops `main.js` before bind and reveal, and `.banner` stays `visibility: hidden`: a blank slot, the worst outcome for an ad. A missing feed is a data problem, not a programming error, so it is handled like other data problems: reported by the validator and covered by defaults.
+Decision: **readOffer never throws.** A thrown error inside the `whenReady` callback stops `main.js` before bind and reveal, and the feed content stays hidden: a blank slot at the time this was written, the worst outcome for an ad (since the 2026-12-07 change in milestone 1, feature 7, the slot shows the branded placeholder instead, but still no offer). A missing feed is a data problem, not a programming error, so it is handled like other data problems: reported by the validator and covered by defaults.
 
 - If `dynamicContent` is not an object, or `dynamicContent.Vela_Air_Offers` is not an array, or row 0 is not an object (missing, `null`, a string, …), readOffer returns the **empty offer**: a new plain object with all nine keys (`originCity`, `destinationCity`, `headline`, `priceText`, `travelPeriod`, `cta`, `imageUrl`, `backgroundColor`, `exitUrl`) set to `''` and no `badge` key.
 - Everything else is unchanged: trimming, non-strings to `''`, URL fields read from `.Url`, `badge` only when non-empty, input not mutated, a new object each call, reads only its argument.

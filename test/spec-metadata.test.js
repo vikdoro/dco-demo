@@ -243,9 +243,10 @@ test('the border is the only pseudo-element rule, and the only rule with content
   }
 });
 
-test('the border overlay waits for is-ready with the banner: it sets no visibility or display of its own', () => {
+test('the border overlay shows in the placeholder too: it sets no visibility or display of its own', () => {
   const d = borderDecls();
-  assert.equal(d.visibility, undefined, 'inherits visibility: hidden until .is-ready');
+  assert.equal(d.visibility, undefined, 'inherits the banner\'s visibility');
+  assert.equal((declsFor(read(SHARED_CSS), '.banner') || {}).visibility, undefined, 'and the banner is not hidden before .is-ready');
   assert.equal(d.display, undefined);
   assert.equal(d.opacity, undefined);
 });

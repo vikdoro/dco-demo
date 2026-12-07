@@ -478,6 +478,25 @@ test('the exit is attached before the banner is revealed', () => {
   assert.deepEqual(b.root.log, ['addEventListener:click', 'classList.add:is-ready']);
 });
 
+// 2026-12-07 placeholder (spec 01/07): the branded placeholder is on screen and clickable
+// before the reveal. Before startup completes there is no offer and no exit URL, so a click
+// does nothing; once the offer is bound the exit is attached, so a click while the image is
+// still loading exits to the bound offer.
+test('placeholder: a click before Enabler is ready does nothing and throws nothing', () => {
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: false });
+  b.root.dispatch('click');
+  assert.deepEqual(b.exits, []);
+  assert.equal(b.root.classList.contains('is-ready'), false);
+});
+
+test('placeholder: a click while the image is still loading exits once to the bound offer, and does not reveal', () => {
+  const b = loadBanner({ initialized: true, pageLoaded: true, visible: true });
+  assert.equal(b.root.classList.contains('is-ready'), false, 'still the placeholder');
+  b.root.dispatch('click');
+  assert.deepEqual(b.exits, [['Exit', feedRow().Exit_URL.Url]]);
+  assert.equal(b.root.classList.contains('is-ready'), false, 'a click does not reveal');
+});
+
 test('no image is preloaded before Enabler is ready', () => {
   const b = loadBanner({ initialized: true, pageLoaded: true, visible: false });
   assert.equal(b.images.length, 0);

@@ -259,6 +259,12 @@ test('FRAMES: the badge fades and slides in from the right after the price, endi
   assert.ok(offer.start + t.at + t.duration <= cta.start - 1, 'ends at least 1 s before the CTA frame');
 });
 
+test('FRAMES: no tween targets the logo: it is already on screen in the placeholder, so a from tween would blink it out at reveal', () => {
+  for (const fr of frames(loadAnimate())) {
+    for (const t of fr.tweens) assert.notEqual(t.target, '.logo', `${fr.name} animates .logo`);
+  }
+});
+
 test('FRAMES: every target exists in every size\'s markup', () => {
   for (const size of SIZES) {
     const classes = indexClasses(size);

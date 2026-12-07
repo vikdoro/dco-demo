@@ -104,8 +104,8 @@ At load it calls `Banner.whenReady(callback)` once. The callback:
 3. `root.classList.add('is-ready')`.
 
 - Reads `dynamicContent` (set by Enabler at init), never `devDynamicContent`, and calls no `Enabler` method itself (startup.js owns the lifecycle).
-- Before the callback, nothing is bound, `document` is not touched, and the banner stays hidden.
-- Errors from `readOffer` (no feed row) are not caught: the banner stays hidden and the error shows in the console.
+- Before the callback, nothing is bound, `document` is not touched, and the feed content stays hidden (since the 2026-12-07 change in feature 7, behind the branded placeholder; before it the whole banner stayed hidden).
+- Errors from `readOffer` (no feed row) are not caught: the feed content stays hidden (behind the branded placeholder since the 2026-12-07 change in feature 7) and the error shows in the console.
 - Adds no globals besides properties on `Banner`.
 
 ### CSS

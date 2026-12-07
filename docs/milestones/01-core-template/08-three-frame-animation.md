@@ -49,7 +49,6 @@ Banner.FRAMES = [
       { target: '.scene', at: 0, duration: 0.8, from: { opacity: 0 }, ease: 'power1.out' },
       { target: '.scene', at: 0, duration: 2.5, from: { scale: 1.08 }, ease: 'power1.out' },
       { target: '.route', at: 0.4, duration: 0.5, from: { opacity: 0, y: -8 }, ease: 'power2.out' },
-      { target: '.logo', at: 0.4, duration: 0.5, from: { opacity: 0 }, ease: 'power1.out' },
       { target: '.headline', at: 0.8, duration: 0.6, from: { opacity: 0, y: 12 }, ease: 'power2.out' }
     ]
   },
@@ -74,7 +73,7 @@ Banner.FRAMES = [
 
 - `start` is in seconds from the start of the timeline. `at` is in seconds from the frame's `start`. `from` holds the values the element animates **from**. It always animates to its CSS layout.
 - On screen:
-  - **Frame 1 (0–2.5 s):** the scene fades in over 0.8 s with a 2.5 s settle from 108 % scale. The route pill drops in and the logo fades in at 0.4 s. The headline rises in at 0.8 s. Then the frame holds.
+  - **Frame 1 (0–2.5 s):** the scene fades in over 0.8 s with a 2.5 s settle from 108 % scale. The route pill drops in at 0.4 s. The headline rises in at 0.8 s. The logo is not animated: it is already on screen in the placeholder before the reveal. Then the frame holds.
   - **Frame 2 (2.5–5 s):** the price slides in from the left, with the travel period 0.2 s behind it and the badge (milestone 2, feature 3) sliding in from the right 0.4 s after the price, ending at 3.4 s. Then the frame holds.
   - **Frame 3 (from 5 s):** the CTA pops in, ending at **5.6 s**. That is the end frame, and it stays.
 - The structure is cumulative: each frame adds to the previous one, and nothing leaves. Every element sits in a fixed place in the 300x250 layout, so the frames never overlap.
@@ -134,7 +133,7 @@ Banner.preloadImage(offer.imageUrl, Banner.IMAGE_TIMEOUT_MS, function (ok) {
 ```
 
 - The animation starts only after `is-ready`, in the same callback. If `animate` ever throws, the banner has already been revealed. The `from` values are applied before the first paint (see above), so the end frame never flashes.
-- In the no-image fallback (error or timeout), the animation still runs. The `.scene` tweens move a `display: none` element, which is harmless. On screen, frame 1 is the route pill, the logo and the headline arriving over the background colour, and frames 2 and 3 are as normal.
+- In the no-image fallback (error or timeout), the animation still runs. The `.scene` tweens move a `display: none` element, which is harmless. On screen, frame 1 is the route pill and the headline arriving over the background colour, next to the logo, which is already in place (it is not animated since the 2026-12-07 change), and frames 2 and 3 are as normal.
 - `main.js` never names `gsap` (a test checks this). It still never names `Enabler`, `Image` or `setTimeout`, and it adds no globals. The source contains `Banner.animate(root)`.
 
 ### `src/sizes/300x250/index.html`
@@ -239,11 +238,11 @@ The planner also ran the tests against a throwaway reference implementation, whi
 - [ ] `npm run build` prints `dist/300x250: 12 files`, and `ls dist/300x250` includes `animate.js`.
 - [ ] **By eye, built banner, real Enabler and GSAP.** Run `npm run build`, then `cd dist && python3 -m http.server 8081`. Open `http://localhost:8081/300x250/` in Chrome with DevTools open (Console and Network):
   1. Network shows `gsap_3.14.2_min.js` 200 from `s0.2mdn.net` and `animate.js` 200 from `localhost:8081/300x250/`. In the console, `gsap.version` prints `'3.14.2'`, and there are no errors.
-  2. The banner first appears (at `is-ready`) as a plain `#0B3D5C` box. The Rome scene fades in over it and settles. "London → Rome" and "Vela Air" arrive at about 0.4 s, and "Rome is closer than you think" rises in at about 0.8 s. Price, period and CTA are **not** visible yet, and the end frame never flashes before the animation.
+  2. Before `is-ready` the branded placeholder shows (`#1c2b36`, "Vela Air" and the border; since the 2026-12-07 change in feature 7). At `is-ready` it turns into a plain `#0B3D5C` box with "Vela Air" still in place. The Rome scene fades in over it and settles. "London → Rome" arrives at about 0.4 s, and "Rome is closer than you think" rises in at about 0.8 s. Price, period and CTA are **not** visible yet, and the end frame never flashes before the animation.
   3. At about 2.5 s, "from £39" slides in from the left, with "Travel Jan to Mar 2027" just behind it.
   4. At about 5 s, the yellow "Book now" pops in (a slight overshoot). From about 5.6 s nothing moves: the banner is the full layout, as in feature 7, which is the CTA end frame.
-  5. In the console, `Banner.timelineDuration(Banner.FRAMES)` prints `5.6`. `Banner.replay()` returns `true` and the three frames play again from a plain box. Clicking during the animation still logs `Exit "Exit" invoked.`.
-- [ ] **By eye, slow image (dev server):** run `IMAGE_DELAY_MS=1500 npm run dev` and open `http://localhost:8080/300x250/`. The image is requested only after Enabler's startup events (about 2.5 s after load, as measured), so the page is blank for about 4 s (Enabler startup plus the 1.5 s delay), and the animation starts only when the banner appears, with the scene fading in. Then run `IMAGE_DELAY_MS=5000 npm run dev` and reload. About 3 s after the image request (about 5.5 s after load), the fallback (`no-image`) appears and animates: the route and logo at about 0.4 s, the headline at about 0.8 s, the price and period at about 2.5 s, and the CTA at about 5 s, all over plain colour. The scene never appears, even after `rome.svg` completes 5 s after its request (about 7.5 s after load).
+  5. In the console, `Banner.timelineDuration(Banner.FRAMES)` prints `5.6`. `Banner.replay()` returns `true` and the three frames play again from a plain box with the logo (the banner stays revealed; it does not go back to the placeholder). Clicking during the animation still logs `Exit "Exit" invoked.`.
+- [ ] **By eye, slow image (dev server):** run `IMAGE_DELAY_MS=1500 npm run dev` and open `http://localhost:8080/300x250/`. The image is requested only after Enabler's startup events (about 2.5 s after load, as measured), so for about 4 s (Enabler startup plus the 1.5 s delay) the page shows only the branded placeholder (blank before the 2026-12-07 change in feature 7), and the animation starts only when the banner appears, with the scene fading in. Then run `IMAGE_DELAY_MS=5000 npm run dev` and reload. About 3 s after the image request (about 5.5 s after load), the fallback (`no-image`) appears and animates: the route at about 0.4 s (the logo is already in place), the headline at about 0.8 s, the price and period at about 2.5 s, and the CTA at about 5 s, all over plain colour. The scene never appears, even after `rome.svg` completes 5 s after its request (about 7.5 s after load).
 - [ ] **By eye, GSAP fails to load (built banner):**
   1. On the built banner from above, in Network, right-click `gsap_3.14.2_min.js` → **Block request URL**, then reload with **Disable cache** ticked.
   2. The console shows only Chrome's `net::ERR_BLOCKED_BY_CLIENT` for the GSAP URL, with no uncaught errors. `typeof gsap` is `'undefined'`.
@@ -259,3 +258,4 @@ The planner also ran the tests against a throwaway reference implementation, whi
 ## Changes
 
 - 2026-12-07: The banner felt slow, so the timeline is tightened: the price frame starts at 2.5 s instead of 4 s, the CTA frame at 5 s instead of 7.5 s, and the scene's scale settle lasts 2.5 s instead of 4 s, for a total of 5.6 s instead of 8.1 s; three frames, from tweens only, the Enabler-init wait, polite load, visibility wait and image preload are unchanged.
+- 2026-12-07: The `.logo` tween is removed from frame 1, because the logo is already on screen in the branded placeholder before the reveal; see [07-image-preload-with-fallback.md](07-image-preload-with-fallback.md#branded-placeholder-before-the-reveal-2026-12-07-change).

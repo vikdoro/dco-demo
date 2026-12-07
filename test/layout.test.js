@@ -58,6 +58,10 @@ const OFFER_KEYS = [
   'exitUrl',
   'badge',
 ];
+// The 2026-12-07 placeholder: the selector that hides the feed-driven children until is-ready,
+// and the fixed brand colour the box paints before then.
+const PLACEHOLDER_HIDE = '.banner:not(.is-ready) > :not(.logo)';
+const BRAND_COLOUR = '#1c2b36';
 const TEXT_KEYS = ['originCity', 'destinationCity', 'headline', 'priceText', 'travelPeriod', 'cta'];
 
 function read(file) {
@@ -317,8 +321,8 @@ for (const size of SIZES) {
       assert.doesNotMatch(css, /\.(route|logo|headline|price|period|cta)\b[^{]*\{[^}]*display\s*:\s*none/, `${path.basename(file)}: text elements are not display: none`);
     }
     const css = read(SHARED_CSS);
-    const hidden = [...css.matchAll(/([^{}]+)\{[^}]*visibility\s*:\s*hidden/g)].map((m) => m[1].trim());
-    assert.deepEqual(hidden, ['.banner'], 'only the banner itself waits for is-ready');
+    const hidden = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{[^}]*visibility\s*:\s*hidden/g)].map((m) => m[1].trim());
+    assert.deepEqual(hidden, [PLACEHOLDER_HIDE], 'only the placeholder rule hides anything, and only until is-ready');
   });
 
   // --- the optional badge ---
@@ -420,14 +424,64 @@ for (const size of SIZES) {
 
 // --- the shared stylesheet ---
 
-test('banner.css is size-neutral and hides the banner until it is ready', () => {
+test('banner.css is size-neutral', () => {
   const css = read(SHARED_CSS);
   assert.doesNotMatch(css, /\b(300|250|728|90|600)px\b/, 'no size dimensions in the shared stylesheet');
   assert.doesNotMatch(css, /\b\d+x\d+\b/, 'no size names in the shared stylesheet');
-  assert.match(css, /visibility\s*:\s*hidden/);
-  assert.match(css, /\.is-ready[^{]*\{[^}]*visibility\s*:\s*visible/);
   assert.match(css, /font-family\s*:[^;]*sans-serif/, 'system font stack');
 });
+
+// --- the branded placeholder (2026-12-07 change, spec 01/07) ---
+// Before is-ready the banner box paints at once: the fixed brand colour, the "Vela Air"
+// logo and the 1px border overlay. Every other child stays hidden until is-ready.
+
+test('placeholder: the banner box itself is never hidden, so it paints before Enabler starts', () => {
+  const css = read(SHARED_CSS);
+  const decls = ruleDecls(css, '.banner');
+  assert.equal(decls.visibility, undefined, '.banner sets no visibility');
+  assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /visibility\s*:\s*visible/, 'no is-ready visibility rule is left over');
+  for (const size of SIZES) {
+    const sc = read(sizeCss(size)).replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.doesNotMatch(sc, /visibility|is-ready|:not\(/, `${size}: size.css has no placeholder rules of its own`);
+  }
+});
+
+test('placeholder: every banner child except the logo is hidden until is-ready, by one rule', () => {
+  const decls = ruleDecls(read(SHARED_CSS), PLACEHOLDER_HIDE);
+  assert.ok(decls, `banner.css has a "${PLACEHOLDER_HIDE}" rule`);
+  assert.deepEqual(decls, { visibility: 'hidden' }, 'visibility only: layout (and fitting) is unchanged, and nothing to undo at is-ready');
+});
+
+test('placeholder: before is-ready the background is the fixed brand colour, over the feed colour bind.js sets inline', () => {
+  const css = read(SHARED_CSS);
+  const decls = ruleDecls(css, '.banner:not(.is-ready)');
+  assert.ok(decls, 'banner.css has a ".banner:not(.is-ready)" rule');
+  assert.deepEqual(decls, { 'background-color': BRAND_COLOUR + ' !important' }, 'brand colour, important so the inline feed colour waits for is-ready');
+  assert.equal(ruleDecls(css, '.banner').background.toLowerCase(), BRAND_COLOUR, 'the same colour as the default .banner background');
+  const validate = read(path.join(SHARED, 'validate.js'));
+  assert.match(validate, /backgroundColor\s*:\s*'#1C2B36'/i, 'and the validator\'s fallback background');
+});
+
+test('placeholder: the logo is never hidden, faded or moved by a placeholder or is-ready rule', () => {
+  const css = read(SHARED_CSS).replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const m of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    const selector = m[1].trim();
+    if (!/is-ready/.test(selector)) continue;
+    assert.ok([PLACEHOLDER_HIDE, '.banner:not(.is-ready)'].includes(selector), `unexpected is-ready rule "${selector}"`);
+  }
+  assert.deepEqual(ruleDecls(css, '.logo'), { color: '#fff', 'font-weight': '700' }, 'the shared .logo rule is unchanged');
+});
+
+for (const size of SIZES) {
+  test(`${size}: placeholder: the logo is a direct child of #banner with static "Vela Air" text, the only static text`, () => {
+    const html = read(indexFile(size));
+    const body = html.match(/<div id="banner"[^>]*>([\s\S]*?)\n  <\/div>/);
+    assert.ok(body, '#banner markup found');
+    assert.match(body[1], /\n    <span class="logo">Vela Air<\/span>\n/, 'a direct child, so the placeholder rule skips it');
+    const text = body[1].replace(/<span class="logo">Vela Air<\/span>/, '').replace(/<[^>]*>/g, '').replace(/→/g, '').trim();
+    assert.equal(text, '', 'no other static text that would show in the placeholder');
+  });
+}
 
 test('banner.css shows the whole banner as clickable', () => {
   const css = read(SHARED_CSS);
