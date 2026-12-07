@@ -51,7 +51,7 @@ Done when:
 Depends on: none (builds on milestone 3's zips).
 
 ## 4. Build hardening
-Status: todo
+Status: done
 
 The multi-size build no longer leaves a half-written `dist/` when one size is bad, and skips symlinked size folders as its spec says. Both come from earlier checks.
 

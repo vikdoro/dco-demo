@@ -6,6 +6,8 @@
 // Unix mode 0644, and files are deflated (level 9) only when that makes them smaller.
 // Limits: no zip64 (at most 65535 entries, nothing over 4 GiB), no directory entries, no extra
 // fields, no archive or file comments, no data descriptors, no encryption.
+// Names that differ only by case ("A.txt", "a.txt") are refused: they collide on case-insensitive
+// file systems (macOS, Windows). The fold is toLowerCase(); only full entry names are compared.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -79,6 +81,7 @@ function zipEntries(entries) {
   }
 
   const seen = new Set();
+  const folded = new Map(); // lower-case name -> the name first seen
   for (const entry of entries) {
     const name = entry && entry.name;
     checkName(name);
@@ -88,7 +91,12 @@ function zipEntries(entries) {
     if (seen.has(name)) {
       throw new Error('Duplicate zip entry ' + describe(name));
     }
+    const lower = name.toLowerCase();
+    if (folded.has(lower)) {
+      throw new Error('Zip entry ' + describe(folded.get(lower)) + ' and ' + describe(name) + ' differ only by case');
+    }
     seen.add(name);
+    folded.set(lower, name);
   }
 
   const sorted = [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));

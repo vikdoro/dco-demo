@@ -10,6 +10,14 @@
 // The weight budget (BUDGET_BYTES, the one place the limit is written) is checked by main(), the CLI's
 // body: it prints a table of each size's weight and fails when a zip is over. The same number goes into
 // manifest.js as "budget", which the demo page shows. build() itself never checks the budget.
+// Symlinked size folders are skipped (listSizes) or refused by name (sizeFiles): symlinks are not followed.
+// A name that differs from another in the same built folder only by case is refused (sizeFiles; the zip
+// writer does the same), because the two collide on case-insensitive file systems.
+// build() is all-or-nothing: it builds and zips every size into a hidden .build-* staging folder inside
+// outDir, reports every bad size together (one line each, also in err.problems), and on any problem
+// removes the staging folder and leaves outDir as it was. Only a clean build is moved into outDir,
+// the old size folders and zips/ replaced. A failing rename in that last step is not rolled back.
+// A build with no sizes fails: an empty build is never a pass.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -36,7 +44,7 @@ function listSizes(root) {
     return [];
   }
   return entries
-    .filter((entry) => !entry.name.startsWith('.') && isDirectory(path.join(sizesDir, entry.name)))
+    .filter((entry) => !entry.name.startsWith('.') && entry.isDirectory())
     .map((entry) => entry.name)
     .sort();
 }
@@ -69,18 +77,35 @@ function sizeFiles(root, size) {
     throw new Error('Unknown size "' + size + '"');
   }
   const sizeDir = path.join(root, 'src', 'sizes', size);
-  if (!isDirectory(sizeDir)) {
+  let stat;
+  try {
+    stat = fs.lstatSync(sizeDir);
+  } catch (err) {
     throw new Error('Unknown size "' + size + '": no directory src/sizes/' + size);
+  }
+  if (!stat.isDirectory()) {
+    throw new Error('Unknown size "' + size + '": src/sizes/' + size + ' is not a directory (symlinks are not followed)');
   }
 
   const files = new Map();
   collect(path.join(root, 'src', 'shared'), '', files);
   collect(sizeDir, '', files);
 
+  const sorted = new Map([...files].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
+  const folded = new Map(); // lower-case path -> the path first seen
+  for (const rel of sorted.keys()) {
+    const lower = rel.toLowerCase();
+    if (folded.has(lower)) {
+      throw new Error('Size "' + size + '": ' + JSON.stringify(folded.get(lower)) + ' and ' + JSON.stringify(rel) +
+        ' differ only by case');
+    }
+    folded.set(lower, rel);
+  }
+
   if (files.get('index.html') !== path.join(sizeDir, 'index.html')) {
     throw new Error('Size "' + size + '" has no index.html in src/sizes/' + size);
   }
-  return new Map([...files].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
+  return sorted;
 }
 
 // Writes <outDir>/<size>/ from sizeFiles(root, size), removing that folder first.
@@ -135,14 +160,10 @@ function manifestSource(sizes, budget) {
     'var DemoManifest = ' + JSON.stringify(manifest, null, 2) + ';\n';
 }
 
-// Copies the flat <root>/demo/ folder to <outDir> and writes <outDir>/manifest.js.
-// Everything is checked before anything is written. options.budget goes into manifest.js.
-function buildDemo(options) {
-  const { root, sizes, budget } = options;
-  const outDir = options.outDir || path.join(root, 'dist');
+// The file names in <root>/demo/ (dot-names left out), or an Error when the folder breaks the rules:
+// flat, an index.html, no manifest.js (the build writes that one).
+function demoNames(root) {
   const demoDir = path.join(root, 'demo');
-  const dir = path.resolve(outDir);
-
   const names = [];
   for (const entry of fs.readdirSync(demoDir, { withFileTypes: true })) {
     if (entry.name.startsWith('.')) {
@@ -159,7 +180,18 @@ function buildDemo(options) {
   if (!names.includes('index.html')) {
     throw new Error('demo/ has no index.html');
   }
+  return names;
+}
 
+// Copies the flat <root>/demo/ folder to <outDir> and writes <outDir>/manifest.js.
+// Everything is checked before anything is written. options.budget goes into manifest.js.
+function buildDemo(options) {
+  const { root, sizes, budget } = options;
+  const outDir = options.outDir || path.join(root, 'dist');
+  const demoDir = path.join(root, 'demo');
+  const dir = path.resolve(outDir);
+
+  const names = demoNames(root);
   fs.mkdirSync(dir, { recursive: true });
   for (const name of names) {
     fs.copyFileSync(path.join(demoDir, name), path.join(dir, name));
@@ -173,26 +205,74 @@ function build(options) {
   const outDir = options.outDir || path.join(root, 'dist');
   const sizes = options.sizes || listSizes(root);
   const budget = options.budget === undefined ? BUDGET_BYTES : options.budget;
+  if (sizes.length === 0) {
+    throw new Error('No sizes to build: no size folders under ' + path.join(root, 'src', 'sizes'));
+  }
   if (sizes.includes('zips')) {
     throw new Error('Size name "zips" is reserved for ' + path.join(outDir, 'zips') + '/');
   }
-  const results = sizes.map((size) => buildSize({ root, size, outDir }));
-  // zips/ is the one folder the build owns: rebuilt from scratch so no stale zip survives.
-  fs.rmSync(path.resolve(outDir, 'zips'), { recursive: true, force: true });
-  for (const result of results) {
-    const zipped = buildZip({ outDir, size: result.size });
-    result.zip = zipped.path;
-    result.bytes = zipped.bytes;
+
+  // Staging is inside outDir so the final move is a same-device rename.
+  const existed = fs.existsSync(outDir);
+  fs.mkdirSync(outDir, { recursive: true });
+  const staging = fs.mkdtempSync(path.join(outDir, '.build-'));
+  try {
+    const problems = [];
+    if (isDirectory(path.join(root, 'demo'))) {
+      try {
+        demoNames(root);
+      } catch (err) {
+        problems.push(err.message);
+      }
+    }
+
+    // Every size is built and zipped, so every bad size is reported, not just the first.
+    const results = [];
+    for (const size of sizes) {
+      try {
+        const built = buildSize({ root, size, outDir: staging });
+        const zipped = buildZip({ outDir: staging, size });
+        results.push({
+          size,
+          dir: path.resolve(outDir, size),
+          files: built.files,
+          zip: path.join(path.resolve(outDir), 'zips', size + '.zip'),
+          bytes: zipped.bytes,
+        });
+      } catch (err) {
+        problems.push(err.message.includes('"' + size + '"') ? err.message : 'Size "' + size + '": ' + err.message);
+      }
+    }
+
+    if (problems.length > 0) {
+      fs.rmSync(staging, { recursive: true, force: true });
+      if (!existed) {
+        fs.rmSync(outDir, { recursive: true, force: true });
+      }
+      const error = new Error(problems.join('\n'));
+      error.problems = problems;
+      throw error;
+    }
+
+    for (const { size } of results) {
+      fs.rmSync(path.resolve(outDir, size), { recursive: true, force: true });
+      fs.renameSync(path.join(staging, size), path.resolve(outDir, size));
+    }
+    // zips/ is the one folder the build owns: replaced whole so no stale zip survives.
+    fs.rmSync(path.resolve(outDir, 'zips'), { recursive: true, force: true });
+    fs.renameSync(path.join(staging, 'zips'), path.resolve(outDir, 'zips'));
+    if (isDirectory(path.join(root, 'demo'))) {
+      buildDemo({
+        root,
+        outDir,
+        sizes: results.map((r) => ({ size: r.size, bytes: r.bytes, zip: 'zips/' + r.size + '.zip' })),
+        budget,
+      });
+    }
+    return results;
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
   }
-  if (isDirectory(path.join(root, 'demo'))) {
-    buildDemo({
-      root,
-      outDir,
-      sizes: results.map((r) => ({ size: r.size, bytes: r.bytes, zip: 'zips/' + r.size + '.zip' })),
-      budget,
-    });
-  }
-  return results;
 }
 
 // A limit must be a whole number from 1 to 2^53 - 1.
@@ -221,15 +301,16 @@ function overBudget(results, limit = BUDGET_BYTES) {
 // Lines of the weight table: a header, then one row per result. The size is left-aligned, the bytes
 // right-aligned, two spaces between; no trailing spaces.
 function weightTable(results) {
-  const sizeWidth = Math.max(4, ...results.map((r) => r.size.length));
+  const sizeWidth = Math.max(4, ...results.map((r) => String(r.size).length));
   const bytesWidth = Math.max(5, ...results.map((r) => String(r.bytes).length));
   const row = (size, bytes) => size.padEnd(sizeWidth) + '  ' + bytes.padStart(bytesWidth);
-  return [row('size', 'bytes'), ...results.map((r) => row(r.size, String(r.bytes)))];
+  return [row('size', 'bytes'), ...results.map((r) => row(String(r.size), String(r.bytes)))];
 }
 
 // The CLI's body: builds, prints the weight table and checks the budget. Returns the exit code, 0 or 1.
 // Every option is optional: root, outDir, cwd, limit, build (default: build above), log and error
-// (one line each, no newline).
+// (one line each, no newline). A build that throws, returns no results or returns a result without a
+// size name is an error: one error line per line of the message, nothing logged, exit code 1.
 function main(options = {}) {
   const root = options.root || path.join(__dirname, '..');
   const outDir = options.outDir || path.join(root, 'dist');
@@ -244,9 +325,20 @@ function main(options = {}) {
   try {
     checkLimit(limit);
     results = run({ root, outDir, budget: limit });
+    if (!Array.isArray(results) || results.length === 0) {
+      throw new Error('No sizes were built: nothing to check against the budget.');
+    }
+    results.forEach((result, i) => {
+      const size = result && result.size;
+      if (typeof size !== 'string' || size === '') {
+        throw new Error('Build result ' + (i + 1) + ' has no size name: ' + String(size));
+      }
+    });
     over = overBudget(results, limit);
   } catch (err) {
-    error(err.message);
+    for (const line of String(err.message).split('\n')) {
+      error(line);
+    }
     return 1;
   }
 
